@@ -142,7 +142,7 @@ final class TvQuality {
         sb.append("Picture: ").append(hdrText(d)).append('\n');
         sb.append("TV Game Mode (auto low lag): ").append(gameModeSupported(d) ? "supported, turned on during games" : "not offered by this TV/connection; turn on Game Mode in the TV's menu").append('\n');
         sb.append("Sound: ").append(wireless ? "goes with the picture over Wi-Fi" : soundText(AudioCheck.first(c, AudioCheck.KIND_TV)));
-        if (!Prefs.bestPicture(c)) sb.append("\n\nAuto picture is OFF (Tools), so TV Play isn't changing the TV's mode.");
+        if (!Prefs.bestPicture(c)) sb.append("\n\nAuto picture is OFF (Tools → Settings), so TV Play isn't changing the TV's mode.");
         else if (!Device.guardEnabled(c)) sb.append("\n\nTV Play's own screens (browser, menu) use the best mode now. To also apply it and TV Game Mode while ARMSX2 or other apps run, turn on Controller Guard in Setup & fixes.");
         return sb.toString();
     }

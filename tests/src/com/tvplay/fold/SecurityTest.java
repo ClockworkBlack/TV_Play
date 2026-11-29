@@ -184,7 +184,11 @@ public class SecurityTest {
         // The browser remote says how it works.
         ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
         ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS);
-        assertNotNull(PictureTest.findText(c.get().getWindow().getDecorView(), "Update block list"));
+        c.get().getWindow().getDecorView().findViewWithTag("ad:menu").performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog adm = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals("Ad blocker menu has Update block list", BrowserActivity.AD_UPDATE, adm.getListView().getAdapter().getItem(1));
+        adm.dismiss();
         assertFalse(AdBlock.isUpdating());
         c.pause().stop().destroy();
         s.onDestroy();
@@ -508,14 +512,17 @@ public class SecurityTest {
 
         ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
         ShadowLooper.idleMainLooper();
-        TextView toggle = (TextView) c.get().getWindow().getDecorView().findViewWithTag("cookies:3p");
-        assertEquals("🍪 Third-party cookies: Off", toggle.getText().toString());
-        toggle.performClick();
+        BrowserActivity a = c.get();
+        a.getWindow().getDecorView().findViewWithTag("page:menu").performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog opts = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertFalse("Page options shows cookies off", opts.getListView().isItemChecked(1));
+        a.applyPageOption(1, true);
         assertTrue(Prefs.thirdPartyCookies(app));
         assertEquals("applied to the open page", Boolean.TRUE, cookies.thirdParty.get(web));
-        assertEquals("🍪 Third-party cookies: On", toggle.getText().toString());
-        toggle.performClick();
+        a.applyPageOption(1, false);
         assertEquals(Boolean.FALSE, cookies.thirdParty.get(web));
+        opts.dismiss();
         ShadowLooper.idleMainLooper();
         c.pause().stop().destroy();
         bc.pause().stop().destroy();

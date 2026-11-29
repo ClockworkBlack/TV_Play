@@ -329,9 +329,14 @@ public class ChromecastTest {
         assertSame("only once", tip, org.robolectric.shadows.ShadowDialog.getLatestDialog());
 
         // Tools → Find the TV in Google Home.
-        View tool = a.getWindow().getDecorView().findViewWithTag("tool:ghome");
+        View tool = a.getWindow().getDecorView().findViewWithTag("tool:castmenu");
         assertNotNull(tool);
         tool.performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog cm = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals(MainActivity.CAST_HOME, cm.getListView().getAdapter().getItem(2));
+        cm.getListView().performItemClick(null, 2, 2);
+        ShadowLooper.idleMainLooper();
         android.app.Dialog fromTools = org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertNotSame(tip, fromTools);
         assertTrue(message(fromTools).contains("“Test TV”"));
@@ -400,7 +405,7 @@ public class ChromecastTest {
         View root = mc.get().getWindow().getDecorView();
         View row = root.findViewWithTag("st:cc");
         assertNotNull("Chromecast row on the main screen", row);
-        assertNotNull(root.findViewWithTag("tool:stopcc"));
+        assertNotNull(root.findViewWithTag("tool:castmenu"));
         row.performClick();
         assertEquals("s1", tv.next("STOP").getString("sessionId"));
         assertFalse(Chromecast.active());

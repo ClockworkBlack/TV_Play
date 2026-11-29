@@ -23,9 +23,14 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
   changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
   **Google Home:** every cast TV Play starts (page videos and YouTube) is an ordinary Cast session, so the TV and what
-  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools, the browser
-  remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
+  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools → Cast & Chromecast,
+  the browser remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
   turn off "Let others control your cast media" for it.
+- **Main-screen Tools**, grouped: **🌐 Open the browser (web & YouTube)** is the one tile that opens the TV Browser;
+  **📡 Cast & Chromecast** has Wireless DeX, Stop Chromecast and Google Home (the last two once you've cast);
+  **⚙ Settings** has the on/off switches (full-screen games, black phone screen, keep running in background, auto
+  best picture), with the same defaults as before. In the TV Browser, **🛡 Ad blocker** and **⚙ Page options** (desktop
+  site, third-party cookies, Open in Chrome) hold the less-used controls.
 - **YouTube on the TV without the YouTube app:** browse or search YouTube inside TV Play on the phone, then tap
   **Play on TV** or **Add to TV queue** on any video; the page stays open for the next pick. The TV's own YouTube app
   plays it (Chromecast TVs), and the remote's pause, skip, volume, stop and protection work as for other casts.
@@ -56,7 +61,7 @@ export ANDROID_HOME=/path/to/android-sdk
 
 - The ad/pop-up blocklists ship in `assets/`, unmodified, with their licenses (see [Credits](#credits)).
   `scripts/fetch-blocklists.sh` updates the bundled copies (needs `curl`). In the app they only update when you tap
-  **Update block list** (in **Show a web page on the TV**); TV Play never updates them on its own.
+  **Update block list** (TV Browser → **🛡 Ad blocker**); TV Play never updates them on its own.
 - Signing: with no settings, `build.sh` creates a personal key in `keystore/` (git-ignored) with a random password.
   **Keep that folder**: Android only installs an update over an existing install if it's signed with the same key.
   To use your own key, set `TVPLAY_KEYSTORE`, `TVPLAY_KEY_ALIAS`, `TVPLAY_STORE_PASS` (and `TVPLAY_KEY_PASS` if different).
@@ -71,7 +76,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-66 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+67 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
@@ -97,8 +102,7 @@ your TV when you use YouTube on the TV (with a random remote id that is new each
 and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**
 (with a generic User-Agent, not your phone's model).
 
-In the TV Browser, third-party cookies are off unless you turn them on (**🍪 Third-party cookies** in the browser
-remote), and a blocked pop-up's ad site is never contacted. While the phone is locked, a page on the TV keeps playing
+In the TV Browser, third-party cookies are off unless you turn them on (TV Browser → **⚙ Page options**), and a blocked pop-up's ad site is never contacted. While the phone is locked, a page on the TV keeps playing
 but can't be used until you unlock (△ still plays and pauses).
 
 Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it

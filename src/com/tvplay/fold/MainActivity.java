@@ -979,43 +979,38 @@ public class MainActivity extends Activity {
     private void renderTools(Display tv) {
         toolsBox.removeAllViews();
         List<View> t = new ArrayList<>();
+        // Things you do first, then (only when they apply) casting and the TV, then settings and info.
         t.add(tool("tool:test", "🎮  Test controller", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, ControllerTestActivity.class)); }
-        }));
-        t.add(tool("tool:sound", "🔊  Test TV sound", new View.OnClickListener() {
-            @Override public void onClick(View v) { testSound(); }
         }));
         t.add(tool("tool:fix", "⚡  Fix controller now", new View.OnClickListener() {
             @Override public void onClick(View v) { fixControllerNow(); }
         }));
-        t.add(tool("tool:cast", "📡  Cast wirelessly", new View.OnClickListener() {
-            @Override public void onClick(View v) { Cast.open(MainActivity.this); }
+        t.add(tool("tool:sound", "🔊  Test TV sound", new View.OnClickListener() {
+            @Override public void onClick(View v) { testSound(); }
         }));
-        if (Chromecast.session() != null || Chromecast.lastDevice(this) != null) {
-            t.add(tool("tool:stopcc", "⏹  Stop Chromecast", new View.OnClickListener() {
-                @Override public void onClick(View v) { stopChromecast(); }
-            }));
-        }
         if (tv != null) {
             t.add(tool("tool:pic", "🖼  Picture check", new View.OnClickListener() {
                 @Override public void onClick(View v) { pictureCheck(); }
             }));
         }
-        t.add(tool("tool:best", "Auto best picture & TV Game Mode: " + (Prefs.bestPicture(this) ? "On" : "Off"), new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Prefs.setBestPicture(MainActivity.this, !Prefs.bestPicture(MainActivity.this));
-                ControllerGuardService.sessionChanged();
-                refresh();
-            }
+        // The one tile that opens the browser (the TV Browser remote, with YouTube inside it).
+        t.add(tool("tool:browser", "🌐  Open the browser (web & YouTube)", new View.OnClickListener() {
+            @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, BrowserActivity.class)); }
         }));
+        t.add(tool("tool:castmenu", "📡  Cast & Chromecast", new View.OnClickListener() {
+            @Override public void onClick(View v) { castMenu(); }
+        }));
+        if (tv != null || onTv) {
+            t.add(tool("tool:move", onTv ? "📱  Move this menu to the phone" : "📺  Show this menu on the TV", new View.OnClickListener() {
+                @Override public void onClick(View v) { moveMenu(); }
+            }));
+        }
         t.add(tool("tool:setup", "🛠  Setup & fixes", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, SetupActivity.class)); }
         }));
-        t.add(tool("tool:youtube", "▶  YouTube on the TV", new View.OnClickListener() {
-            @Override public void onClick(View v) { BrowserActivity.openYouTube(MainActivity.this); }
-        }));
-        t.add(tool("tool:ghome", "🏠  Find the TV in Google Home", new View.OnClickListener() {
-            @Override public void onClick(View v) { GoogleHome.show(MainActivity.this); }
+        t.add(tool("tool:settings", "⚙  Settings", new View.OnClickListener() {
+            @Override public void onClick(View v) { settings(); }
         }));
         t.add(tool("tool:privacy", "🔒  Privacy & data", new View.OnClickListener() {
             @Override public void onClick(View v) { PrivacyTools.show(MainActivity.this); }
@@ -1023,32 +1018,72 @@ public class MainActivity extends Activity {
         t.add(tool("tool:credits", "ⓘ  Credits & licenses", new View.OnClickListener() {
             @Override public void onClick(View v) { Credits.show(MainActivity.this); }
         }));
-        if (tv != null || onTv) {
-            t.add(tool("tool:move", onTv ? "📱  Move this menu to the phone" : "📺  Show this menu on the TV", new View.OnClickListener() {
-                @Override public void onClick(View v) { moveMenu(); }
-            }));
-        }
-        t.add(tool("tool:full", "Full-screen games on TV: " + (Prefs.fullscreenOnTv(this) ? "On" : "Off"), new View.OnClickListener() {
-            @Override public void onClick(View v) { Prefs.setFullscreenOnTv(MainActivity.this, !Prefs.fullscreenOnTv(MainActivity.this)); refresh(); }
-        }));
-        t.add(tool("tool:bg", "Keep running in background: " + (Prefs.background(this) ? "On" : "Off"), new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean now = !Prefs.background(MainActivity.this);
-                Prefs.setBackground(MainActivity.this, now);
-                if (now) TvPlayService.start(MainActivity.this); else TvPlayService.stop(MainActivity.this);
-                refresh();
-            }
-        }));
-        t.add(tool("tool:black", "Black phone screen during games: " + (Prefs.blackScreen(this) ? "On" : "Off"), new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean now = !Prefs.blackScreen(MainActivity.this);
-                Prefs.setBlackScreen(MainActivity.this, now);
-                if (!now) Ui.info(MainActivity.this, "Black screen off",
-                        "Without it, the phone screen can time out during play. On One UI 8.0 that freezes the controller's sticks in DeX, and touches on the phone won't be caught.");
-                refresh();
-            }
-        }));
         grid(toolsBox, t, onTv ? 3 : 2);
+    }
+
+    static final String CAST_DEX = "📺  Wireless DeX (TV gets its own screen)", CAST_STOP = "⏹  Stop Chromecast",
+            CAST_HOME = "🏠  Find the TV in Google Home";
+
+    /** Everything about casting in one list; the Chromecast items only once a Chromecast TV has been used. */
+    void castMenu() {
+        final List<String> items = new ArrayList<>();
+        items.add(CAST_DEX);
+        if (Chromecast.session() != null || Chromecast.lastDevice(this) != null) {
+            items.add(CAST_STOP);
+            items.add(CAST_HOME);
+        }
+        Ui.show(Ui.dialog(this).setTitle("Cast & Chromecast")
+                .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        String it = items.get(w);
+                        if (CAST_DEX.equals(it)) Cast.open(MainActivity.this);
+                        else if (CAST_STOP.equals(it)) stopChromecast();
+                        else GoogleHome.show(MainActivity.this);
+                    }
+                })
+                .setNegativeButton("Close", null));
+    }
+
+    static final String[] SETTINGS = {
+            "Full-screen games on TV",
+            "Black phone screen during games",
+            "Keep running in background",
+            "Auto best picture & TV Game Mode"};
+
+    /** The on/off settings, in one place. Each switch applies as soon as you tap it; nothing changes otherwise. */
+    void settings() {
+        final boolean[] on = {Prefs.fullscreenOnTv(this), Prefs.blackScreen(this), Prefs.background(this), Prefs.bestPicture(this)};
+        Ui.show(Ui.dialog(this).setTitle("Settings")
+                .setMultiChoiceItems(SETTINGS, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which, boolean now) { applySetting(which, now); }
+                })
+                .setPositiveButton("Done", null)
+                .setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+                    @Override public void onDismiss(android.content.DialogInterface d) { refresh(); }
+                }));
+    }
+
+    void applySetting(int which, boolean now) {
+        switch (which) {
+            case 0:
+                Prefs.setFullscreenOnTv(this, now);
+                break;
+            case 1:
+                Prefs.setBlackScreen(this, now);
+                if (!now) Ui.info(this, "Black screen off",
+                        "Without it, the phone screen can time out during play. On One UI 8.0 that freezes the controller's sticks in DeX, and touches on the phone won't be caught.");
+                break;
+            case 2:
+                Prefs.setBackground(this, now);
+                if (now) TvPlayService.start(this); else TvPlayService.stop(this);
+                break;
+            case 3:
+                Prefs.setBestPicture(this, now);
+                ControllerGuardService.sessionChanged();
+                break;
+            default:
+                break;
+        }
     }
 
     private View tool(String tag, String label, View.OnClickListener l) {

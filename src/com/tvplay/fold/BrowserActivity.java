@@ -37,7 +37,7 @@ public class BrowserActivity extends Activity {
     private EditText address;
     private TextView nowOn;
     private LinearLayout remoteBox, pagesBox;
-    private TextView desktopBtn, adBtn, adInfo, blockedBtn, cookieBtn;
+    private TextView desktopBtn, adBtn, adInfo, blockedBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
     private TextView castStatus, castPause, castVolDown, castVolUp, castGuard;
@@ -122,86 +122,23 @@ public class BrowserActivity extends Activity {
         box.addView(yt, Ui.matchWrap(this, 10));
         buildCastControls(box);
 
+        // Everything else is in two menus, so the screen keeps to what you do most: open a page, cast, YouTube.
         LinearLayout row2 = Ui.hbox(this);
-        desktopBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean d = !Prefs.desktopSite(BrowserActivity.this);
-                Prefs.setDesktopSite(BrowserActivity.this, d);
-                TvBrowserActivity b = TvBrowserActivity.current();
-                if (b != null) b.setDesktop(d);
-                updateStatus();
-            }
-        });
-        desktopBtn.setTextSize(14);
-        TextView chrome = Ui.button(this, "Open in Chrome instead", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { openInChrome(); }
-        });
-        chrome.setTextSize(14);
-        row2.addView(desktopBtn, Ui.weight(this, 1f, 0));
-        LinearLayout.LayoutParams cp = Ui.weight(this, 1f, 0);
-        cp.leftMargin = Ui.dp(this, 10);
-        row2.addView(chrome, cp);
-        box.addView(row2, Ui.matchWrap(this, 10));
-
-        LinearLayout row3 = Ui.hbox(this);
         adBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean on = !Prefs.adBlock(BrowserActivity.this);
-                Prefs.setAdBlock(BrowserActivity.this, on);
-                TvBrowserActivity b = TvBrowserActivity.current();
-                if (b != null) b.setAdBlock(on);
-                updateStatus();
-            }
+            @Override public void onClick(View v) { adMenu(); }
         });
         adBtn.setTextSize(14);
-        final TextView upd = Ui.button(this, "Update block list", Ui.NORMAL, null);
-        upd.setTextSize(14);
-        upd.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                upd.setEnabled(false);
-                upd.setText("Updating…");
-                AdBlock.update(BrowserActivity.this, new AdBlock.Done() {
-                    @Override public void done(boolean ok, int count) {
-                        upd.setEnabled(true);
-                        upd.setText("Update block list");
-                        Ui.toast(BrowserActivity.this, ok ? "Block list updated: " + String.format(java.util.Locale.US, "%,d", count) + " ad sites"
-                                : "Couldn't download the list. Check the internet connection.");
-                        if (!isFinishing()) updateStatus();
-                    }
-                });
-            }
+        adBtn.setTag("ad:menu");
+        desktopBtn = Ui.button(this, "⚙  Page options ›", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { pageOptions(); }
         });
-        row3.addView(adBtn, Ui.weight(this, 1f, 0));
-        LinearLayout.LayoutParams up = Ui.weight(this, 1f, 0);
-        up.leftMargin = Ui.dp(this, 10);
-        row3.addView(upd, up);
-        box.addView(row3, Ui.matchWrap(this, 10));
-        LinearLayout row4 = Ui.hbox(this);
-        TextView more = Ui.button(this, "🧹 Block more ads on this page", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { blockMore(); }
-        });
-        more.setTextSize(14);
-        TextView learnedBtn = Ui.button(this, "Learned sites", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { showLearned(); }
-        });
-        learnedBtn.setTextSize(14);
-        row4.addView(more, Ui.weight(this, 1.5f, 0));
-        LinearLayout.LayoutParams lp4 = Ui.weight(this, 1f, 0);
-        lp4.leftMargin = Ui.dp(this, 10);
-        row4.addView(learnedBtn, lp4);
-        box.addView(row4, Ui.matchWrap(this, 10));
-        cookieBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean on = !Prefs.thirdPartyCookies(BrowserActivity.this);
-                Prefs.setThirdPartyCookies(BrowserActivity.this, on);
-                TvBrowserActivity b = TvBrowserActivity.current();
-                if (b != null) b.setThirdPartyCookies(on);
-                updateStatus();
-            }
-        });
-        cookieBtn.setTextSize(14);
-        cookieBtn.setTag("cookies:3p");
-        box.addView(cookieBtn, Ui.matchWrap(this, 10));
+        desktopBtn.setTextSize(14);
+        desktopBtn.setTag("page:menu");
+        row2.addView(adBtn, Ui.weight(this, 1f, 0));
+        LinearLayout.LayoutParams cp = Ui.weight(this, 1f, 0);
+        cp.leftMargin = Ui.dp(this, 10);
+        row2.addView(desktopBtn, cp);
+        box.addView(row2, Ui.matchWrap(this, 10));
 
         adInfo = Ui.text(this, "", 12, Ui.DIM, false);
         adInfo.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
@@ -290,12 +227,10 @@ public class BrowserActivity extends Activity {
     private void updateStatus() {
         TvBrowserActivity b = TvBrowserActivity.current();
         Display tv = Displays.findTv(this);
-        setIfChanged(desktopBtn, "Desktop site: " + (Prefs.desktopSite(this) ? "On" : "Off"));
-        setIfChanged(cookieBtn, "🍪 Third-party cookies: " + (Prefs.thirdPartyCookies(this) ? "On" : "Off"));
         boolean ad = Prefs.adBlock(this);
         // While you're typing, leave the counters alone so nothing on screen moves under your fingers.
         boolean typing = (typeBox != null && typeBox.hasFocus()) || address.hasFocus();
-        if (!typing) setIfChanged(adBtn, "🛡 Ad blocker: " + (ad ? "On" : "Off"));
+        if (!typing) setIfChanged(adBtn, "🛡  Ad blocker: " + (ad ? "On" : "Off") + " ›");
         if (!typing) setIfChanged(adInfo, !ad ? "Ads, pop-ups and forced redirects are not being blocked."
                 : String.format(java.util.Locale.US, "Blocked so far: %,d ads, pop-ups and redirects · %,d ad sites on the list (%,d learned from pages you visited)%s · %s",
                 AdBlock.blocked.get(), AdBlock.size(), AdBlock.learnedCount(), AdBlock.ready() ? "" : " (loading…)", updatedText()));
@@ -331,6 +266,66 @@ public class BrowserActivity extends Activity {
         long days = (System.currentTimeMillis() - t) / (24L * 60 * 60 * 1000);
         return "lists updated " + (days <= 0 ? "today" : days == 1 ? "yesterday" : days + " days ago")
                 + "; they only update when you tap “Update block list”";
+    }
+
+    static final String[] PAGE_OPTIONS = {"Desktop site (TV-sized layouts)", "🍪 Third-party cookies (only if a sign-in or video needs them)"};
+
+    /** Desktop site and third-party cookies as switches, plus "Open in Chrome instead". Defaults unchanged. */
+    void pageOptions() {
+        boolean[] on = {Prefs.desktopSite(this), Prefs.thirdPartyCookies(this)};
+        Ui.show(Ui.dialog(this).setTitle("Page options")
+                .setMultiChoiceItems(PAGE_OPTIONS, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w, boolean now) { applyPageOption(w, now); }
+                })
+                .setNeutralButton("Open in Chrome instead", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { openInChrome(); }
+                })
+                .setPositiveButton("Done", null));
+    }
+
+    void applyPageOption(int which, boolean now) {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (which == 0) {
+            Prefs.setDesktopSite(this, now);
+            if (b != null) b.setDesktop(now);
+        } else {
+            Prefs.setThirdPartyCookies(this, now);
+            if (b != null) b.setThirdPartyCookies(now);
+        }
+        updateStatus();
+    }
+
+    static final String AD_UPDATE = "Update block list", AD_MORE = "🧹  Block more ads on this page", AD_LEARNED = "Learned sites";
+
+    /** The ad blocker in one place: on/off, update the lists, block more on this page, learned sites. */
+    void adMenu() {
+        final boolean on = Prefs.adBlock(this);
+        final String[] items = {on ? "Turn the ad blocker off" : "Turn the ad blocker on", AD_UPDATE, AD_MORE, AD_LEARNED};
+        Ui.show(Ui.dialog(this).setTitle("🛡  Ad blocker: " + (on ? "On" : "Off"))
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (w == 0) {
+                            Prefs.setAdBlock(BrowserActivity.this, !on);
+                            TvBrowserActivity b = TvBrowserActivity.current();
+                            if (b != null) b.setAdBlock(!on);
+                            updateStatus();
+                        } else if (w == 1) updateLists();
+                        else if (w == 2) blockMore();
+                        else showLearned();
+                    }
+                })
+                .setNegativeButton("Close", null));
+    }
+
+    private void updateLists() {
+        Ui.toast(this, "Updating the block lists…");
+        AdBlock.update(this, new AdBlock.Done() {
+            @Override public void done(boolean ok, int count) {
+                Ui.toast(BrowserActivity.this, ok ? "Block list updated: " + String.format(java.util.Locale.US, "%,d", count) + " ad sites"
+                        : "Couldn't download the list. Check the internet connection.");
+                if (!isFinishing()) updateStatus();
+            }
+        });
     }
 
     private static final java.util.regex.Pattern ADDY = java.util.regex.Pattern.compile(

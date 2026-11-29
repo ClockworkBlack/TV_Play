@@ -83,7 +83,7 @@ Most serious first.
 6. **"Update block list" told GitHub the phone model.** Android's default User-Agent names the model and exact build
    ("Dalvik/2.1.0 (Linux; U; Android 14; SM-F946B Build/…)"). It now sends `TVPlay`.
 7. **Third-party cookies were forced on.** They're now off by default (Android WebView's own default, and what
-   privacy-focused browsers do), with **🍪 Third-party cookies** in the browser remote for a sign-in or video that
+   privacy-focused browsers do), with a switch in the TV Browser's **⚙ Page options** for a sign-in or video that
    needs them.
 8. **The pop-up blocker visited the ad.** To learn where a pop-up went, TV Play loaded it in a hidden view, so the ad
    network got the visit, your cookies for it, and usually which site you were on. It now learns the address without
@@ -117,13 +117,13 @@ What the 2.8 version of this file (and earlier ones) said, and what the code act
   (problem 10).
 - *"They stay exported so home-screen shortcuts keep working on every launcher"* and *"JavaScript and third-party
   cookies … needed by video sites"*: listed as trade-offs; neither was needed (problems 4 and 7).
-- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 66.
+- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 67.
 
 ### Earlier releases
 
 #### Changed in 2.8
 
-- **Find the TV in Google Home** helper (Tools, browser remote, Privacy & data, and once after the first cast,
+- **Find the TV in Google Home** helper (Tools → Cast & Chromecast since 2.9, browser remote, Privacy & data, and once after the first cast,
   including YouTube). It names the TV TV Play casts to and opens Google's Google Home app (or its Play Store page) so
   you can turn off "Let others control your cast media". Nothing is sent anywhere; TV Play can't change that setting
   itself, only Google Home can. Casts TV Play starts are standard Cast sessions, so Google Home lists them like any other.

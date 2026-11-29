@@ -142,11 +142,45 @@ public class SmokeTest {
         assertNotNull(byTag(a, "st:pad"));
         assertNotNull(byTag(a, "tool:test"));
         // tapping every row and tool must not crash
-        for (String t : new String[]{"st:tv", "st:pad", "tool:full", "tool:black", "tool:fix", "tool:sound"}) {
+        for (String t : new String[]{"st:tv", "st:pad", "tool:settings", "tool:fix", "tool:sound"}) {
             View v = byTag(a, t);
             if (v != null) v.performClick();
             idle(300);
         }
+        c.pause().stop().destroy();
+    }
+
+    /** Tools: the on/off settings live in one Settings dialog; same defaults, each switch applies at once. */
+    @Test
+    public void tools_settingsInOneDialog_defaultsUnchanged() {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        idle(300);
+        for (String gone : new String[]{"tool:full", "tool:black", "tool:bg", "tool:best"}) assertNull(gone, byTag(a, gone));
+        TextView br = (TextView) byTag(a, "tool:browser");
+        assertTrue("one tile clearly opens the browser", br.getText().toString().contains("Open the browser"));
+        br.performClick();
+        assertEquals(BrowserActivity.class.getName(), shadowOf(a).getNextStartedActivity().getComponent().getClassName());
+        for (String gone : new String[]{"tool:youtube", "tool:cast", "tool:stopcc", "tool:ghome"}) assertNull(gone, byTag(a, gone));
+        assertNotNull(byTag(a, "tool:privacy"));
+        assertNotNull(byTag(a, "tool:credits"));
+        assertTrue(Prefs.fullscreenOnTv(app) && Prefs.blackScreen(app) && Prefs.background(app) && Prefs.bestPicture(app));
+
+        byTag(a, "tool:settings").performClick();
+        idle(100);
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        android.widget.ListView l = d.getListView();
+        assertEquals(4, l.getAdapter().getCount());
+        for (int i = 0; i < 4; i++) assertTrue("shows the current value: on", l.isItemChecked(i));
+        a.applySetting(0, false);
+        assertFalse(Prefs.fullscreenOnTv(app));
+        a.applySetting(3, false);
+        assertFalse(Prefs.bestPicture(app));
+        a.applySetting(2, false);
+        assertFalse(Prefs.background(app));
+        assertTrue("untouched", Prefs.blackScreen(app));
+        d.dismiss();
+        idle(100);
         c.pause().stop().destroy();
     }
 

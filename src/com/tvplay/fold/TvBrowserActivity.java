@@ -181,7 +181,7 @@ public class TvBrowserActivity extends Activity {
             }
         });
         CookieManager.getInstance().setAcceptCookie(true);
-        // Third-party cookies only if you turned them on in the browser remote (off by default).
+        // Third-party cookies only if you turned them on in the browser remote's Page options (off by default).
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, Prefs.thirdPartyCookies(this));
         mobileUa = ws.getUserAgentString();
         desktopUa = desktopAgent(mobileUa);

@@ -1,0 +1,227 @@
+package com.tvplay.fold;
+
+import static org.junit.Assert.*;
+
+import android.app.Application;
+
+import com.sun.net.httpserver.HttpServer;
+
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.net.SocketFactory;
+
+/**
+ * "Through the phone": the phone fetches a stream the way the website does (its headers), and hands it to the one TV
+ * being cast to, playlists rewritten to the phone's addresses and disguised pieces turned back into plain video.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 36)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class RelayTest {
+    Application app;
+    HttpServer cdn;
+    String base;
+    final AtomicInteger refusedNoReferer = new AtomicInteger();
+
+    static byte[] disguisedTs() {
+        byte[] b = new byte[70 + 3 * 188];
+        b[0] = (byte) 0x89; b[1] = 'P'; b[2] = 'N'; b[3] = 'G';
+        for (int i = 0; i < 3; i++) b[70 + i * 188] = 0x47;
+        return b;
+    }
+
+    @Before public void setUp() throws Exception {
+        app = RuntimeEnvironment.getApplication();
+        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
+        Chromecast.testSockets = SocketFactory.getDefault();
+        StreamProbe.forget();
+        StreamProbe.testAllowHttp = true;
+        TvLog.clear();
+        cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        cdn.createContext("/", ex -> {
+            String p = ex.getRequestURI().getPath();
+            // Like the servers that refuse the TV: only the website's own player (its Referer) gets the stream.
+            if (!"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
+                refusedNoReferer.incrementAndGet();
+                ex.sendResponseHeaders(403, -1);
+                ex.close();
+                return;
+            }
+            byte[] body;
+            String type = "application/vnd.apple.mpegurl";
+            if (p.endsWith("/master.m3u8")) body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\nlow/index.m3u8?t=1\n".getBytes(StandardCharsets.UTF_8);
+            else if (p.endsWith("/low/index.m3u8")) body = ("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nseg7.png\n"
+                    + "#EXTINF:4,\nhttps://pieces.example/seg8.ts\n").getBytes(StandardCharsets.UTF_8);
+            else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
+            else { ex.sendResponseHeaders(404, -1); ex.close(); return; }
+            ex.getResponseHeaders().add("Content-Type", type);
+            ex.sendResponseHeaders(200, body.length);
+            try (OutputStream o = ex.getResponseBody()) { o.write(body); }
+        });
+        cdn.start();
+        base = "http://127.0.0.1:" + cdn.getAddress().getPort();
+    }
+
+    @After public void tearDown() {
+        TvRelay.stop();
+        Chromecast.stop();
+        cdn.stop(0);
+        StreamProbe.testAllowHttp = false;
+        Chromecast.testSockets = null;
+    }
+
+    static Object[] get(String url, String method) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod(method);
+        int code = c.getResponseCode();
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+        if (in != null) { byte[] buf = new byte[8192]; int n; while ((n = in.read(buf)) > 0) b.write(buf, 0, n); }
+        Map<String, String> h = new HashMap<>();
+        for (Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) if (e.getKey() != null) h.put(e.getKey().toLowerCase(), e.getValue().get(0));
+        return new Object[]{code, b.toByteArray(), h};
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void phoneFetchesWithTheWebsitesHeaders_rewritesPlaylists_andUndisguisesPieces() throws Exception {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Referer", "https://player.example/embed/1");
+        String master = TvRelay.relay(app, "127.0.0.1", base + "/live/master.m3u8", headers);
+        assertTrue(master, master.startsWith("http://127.0.0.1:") && master.endsWith(".m3u8"));
+        assertTrue(TvRelay.isRelay(master));
+        assertEquals(base + "/live/master.m3u8", TvRelay.original(master));
+        assertTrue("the path is a long random code", master.matches("http://127\\.0\\.0\\.1:\\d+/[0-9a-f]{32}/\\w+\\.m3u8"));
+
+        Object[] r = get(master, "GET");
+        assertEquals(200, r[0]);
+        String text = new String((byte[]) r[1], StandardCharsets.UTF_8);
+        String variant = text.split("\n")[2];
+        assertTrue(text, variant.startsWith(master.substring(0, master.lastIndexOf('/') + 1)) && variant.endsWith(".m3u8"));
+        assertEquals("the TV's player is allowed (CORS)", "*", ((Map<String, String>) r[2]).get("access-control-allow-origin"));
+
+        r = get(variant, "GET");
+        String media = new String((byte[]) r[1], StandardCharsets.UTF_8);
+        assertTrue(media, media.contains("#EXT-X-MEDIA-SEQUENCE:7"));
+        String[] lines = media.split("\n");
+        String seg = lines[4], other = lines[6];
+        assertTrue(seg, seg.endsWith(".ts") && TvRelay.isRelay(seg));
+        assertEquals(base + "/live/low/seg7.png", TvRelay.original(seg));
+        assertEquals("https://pieces.example/seg8.ts", TvRelay.original(other));
+
+        // The piece comes as a "PNG"; the TV gets the plain video.
+        r = get(seg, "GET");
+        assertEquals(200, r[0]);
+        byte[] piece = (byte[]) r[1];
+        assertEquals(3 * 188, piece.length);
+        assertEquals(0x47, piece[0] & 0xFF);
+        assertEquals("video/mp2t", ((Map<String, String>) r[2]).get("content-type"));
+        assertEquals(0, refusedNoReferer.get());
+        assertTrue(TvLog.text(), TvLog.text().contains("disguised"));
+
+        // Anything else under the code, or without it: nothing.
+        assertEquals(404, get(master.replaceAll("/\\w+\\.m3u8$", "/zz.m3u8"), "GET")[0]);
+        assertEquals(404, get(master.replaceAll("/[0-9a-f]{32}/", "/0123456789abcdef0123456789abcdef/"), "GET")[0]);
+        // The TV's browser may ask first (CORS / private network).
+        r = get(master, "OPTIONS");
+        assertEquals(204, r[0]);
+        assertEquals("true", ((Map<String, String>) r[2]).get("access-control-allow-private-network"));
+
+        TvRelay.stop();
+        assertFalse(TvRelay.isRelay(master));
+        try { get(master, "GET"); fail("still answering after stop"); } catch (java.io.IOException expected) {}
+    }
+
+    @Test public void onlyTheTvBeingCastTo_mayFetch_andOnlyHttpsStreams() throws Exception {
+        InetAddress tv = InetAddress.getByName("192.168.1.20");
+        assertTrue(TvRelay.allowed(InetAddress.getByName("192.168.1.20"), tv));
+        assertFalse(TvRelay.allowed(InetAddress.getByName("192.168.1.21"), tv));
+        assertFalse(TvRelay.allowed(InetAddress.getLoopbackAddress(), tv));
+        StreamProbe.testAllowHttp = false;
+        try { TvRelay.relay(app, "127.0.0.1", "http://example.com/a.m3u8", null); fail(); } catch (java.io.IOException expected) {}
+    }
+
+    @Test public void playlistRewrite_keysInitSectionsRenditions() {
+        String in = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio/en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv/1.m3u8\n";
+        final StringBuilder kinds = new StringBuilder();
+        TvRelay.Namer n = (abs, kind, enc) -> { kinds.append(kind).append(enc ? "e" : "").append(' '); return "R(" + abs + ")"; };
+        String out = TvRelay.rewrite(in, "https://cdn.example/live/master.m3u8", n);
+        assertTrue(out, out.contains("URI=\"R(https://cdn.example/live/audio/en.m3u8)\""));
+        assertTrue(out, out.contains("\nR(https://cdn.example/live/v/1.m3u8)\n"));
+        assertEquals("0 0 ", kinds.toString());
+        kinds.setLength(0);
+        String media = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\na.m4s\n#EXT-X-KEY:METHOD=AES-128,URI=\"/k/1\"\n#EXTINF:4,\nb.m4s\n";
+        out = TvRelay.rewrite(media, "https://cdn.example/live/v/1.m3u8", n);
+        assertTrue(out, out.contains("URI=\"R(https://cdn.example/k/1)\""));
+        assertEquals("init raw, piece, key raw, encrypted piece", "2 1 2e 1e ", kinds.toString());
+        assertEquals("encrypted pieces are never touched", 0, TvRelay.disguise(disguisedTs(), true));
+        assertEquals(70, TvRelay.disguise(disguisedTs(), false));
+    }
+
+    @Test public void tvRefusesTheStream_itGoesThroughThePhone_onTheSameCast() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                base + "/live/master.m3u8", CastMedia.HLS, "CH 1");
+        Map<String, String> player = new HashMap<>();
+        player.put("Referer", "https://player.example/embed/1");
+        s.sourceHeaders = player;
+        int id = tv.next("LOAD").getInt("requestId");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + "}");
+        JSONObject load = tv.next("LOAD"); // the format couldn't be checked (the server refuses the TV): once without a hint
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
+        load = tv.next("LOAD");
+        String via = load.getJSONObject("media").getString("contentId");
+        assertTrue(via, TvRelay.isRelay(via));
+        assertNull(s.state.error);
+        assertTrue(s.viaPhone());
+        assertEquals("the stream's own address for the phone's screens", base + "/live/master.m3u8", s.sourceUrl());
+        // The TV can play it now: the playlist comes through the phone.
+        Object[] r = get(via, "GET");
+        assertEquals(200, r[0]);
+        assertTrue(TvLog.text(), TvLog.text().contains("sending it through the phone"));
+        // If even that fails, it says so (and the channel can try another server).
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
+        ChromecastTest.waitFor(() -> s.state.error != null);
+        assertTrue(s.state.error, s.state.error.contains("even through your phone"));
+        // The cast ended: the relay stops by itself.
+        ShadowLooper.idleMainLooper(6, java.util.concurrent.TimeUnit.SECONDS);
+        assertFalse(TvRelay.active());
+    }
+
+    @Test public void serverTester_ranksPhoneRelayedServersAfterTheOnesTheTvGets() {
+        StreamProbe.Result direct = new StreamProbe.Result();
+        direct.ok = true; direct.tvOk = true;
+        StreamProbe.Result relayed = new StreamProbe.Result();
+        relayed.ok = true; relayed.tvOk = false; relayed.relayOn = true; relayed.tvError = "server said 403";
+        StreamProbe.Result browserOnly = new StreamProbe.Result();
+        browserOnly.ok = true; browserOnly.tvOk = false;
+        assertTrue(direct.score() > relayed.score());
+        assertTrue(relayed.score() > browserOnly.score() + 500);
+        assertTrue(relayed.tvLine(), relayed.tvLine().startsWith("📡 plays through your phone"));
+        Map<String, StreamProbe.Result> res = new HashMap<>();
+        res.put("Server 2", relayed);
+        assertEquals("Server 2", Servers.best(res, java.util.Collections.singletonList("Server 2")));
+        assertEquals("Best for the TV now: Server 2 (through your phone)", Servers.title(res, java.util.Collections.singletonList("Server 2")));
+    }
+}

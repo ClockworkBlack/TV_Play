@@ -77,7 +77,7 @@ final class TvHistory {
 
     private static synchronized void bump(Context c, String url, int which, String why) {
         String h = host(url);
-        if (c == null || h == null) return;
+        if (c == null || h == null || TvRelay.isRelay(url)) return; // through the phone: says nothing about the server
         try {
             JSONObject o = load(c);
             JSONArray a = add(o, h, which);

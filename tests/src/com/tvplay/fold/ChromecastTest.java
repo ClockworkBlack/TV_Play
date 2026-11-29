@@ -194,6 +194,7 @@ public class ChromecastTest {
     }
 
     @Test public void switchingVideos_oldPlayerIdAndReplacedRequests_areNotFailures() throws Exception {
+        TvRelay.setEnabled(app, false); // without the phone relay (RelayTest covers it)
         final FakeTv tv = new FakeTv();
         tv.start();
         Chromecast.Device d = new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), "Model X");

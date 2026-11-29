@@ -93,6 +93,8 @@ final class StreamProbe {
         int tvPlayed, tvFailed;
         /** The TV history above is the server family's (other edge servers of the same site), not this host's. */
         boolean tvFamily;
+        /** "Through the phone" is on: a server the TV can't get itself still plays (the phone relays it). */
+        boolean relayOn;
         /** What the first video piece really is ("TS", "TS after 8 bytes (disguised as PNG)", "unknown: starts …"). */
         String pieces;
         /** Who signed the stream server's certificate (older TVs don't trust every authority). */
@@ -188,6 +190,7 @@ final class StreamProbe {
             if (!ok) return -1;
             double s = 0;
             if (tvOk) s += 1000;
+            else if (relayOn) s += 600;                         // plays through the phone: after the ones the TV gets itself
             if (tvOk && (!corsChecked || corsOk)) s += 400;
             if (keyError != null || drm()) s -= 600;
             if (steady()) s += 300;
@@ -195,7 +198,7 @@ final class StreamProbe {
             s += consistency();
             s -= Math.min(startMs, 10000) / 1000.0 * 5;
             s += Math.min(tvPlayed, 3) * 60;
-            if (tvPlayed == 0 && tvFailed >= 2) s -= 900;      // your TV keeps refusing it: below everything that played
+            if (tvPlayed == 0 && tvFailed >= 2) s -= relayOn ? 500 : 900; // your TV keeps refusing it (the phone can still relay it)
             else if (tvFailed > tvPlayed) s -= 500; else s -= tvFailed * 40;
             return s;
         }
@@ -208,11 +211,12 @@ final class StreamProbe {
         }
 
         String tvLine() {
+            if (!tvOk && relayOn) return "📡 plays through your phone (the server refuses the TV" + (tvError == null ? "" : ": " + tvError) + ")";
             if (!tvOk) return "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ")";
             if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
             if (drm()) return "⚠ protected (" + encryption + "): won't play on the TV";
             if (corsChecked && !corsOk) return "📺? may not play on the TV (its player isn't allowed: CORS " + cors + ")";
-            if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)";
+            if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)" + (relayOn ? "; 📡 goes through your phone" : "");
             return "📺 plays on the TV";
         }
 
@@ -665,6 +669,8 @@ final class StreamProbe {
 
     /** The format the TV should be told for [url]'s pieces, once inspect() ran: "fmp4", "aac", "ts", or null. */
     static String segmentFormat(String url) {
+        String relayed = TvRelay.original(url);
+        if (relayed != null) url = relayed; // through the phone: the pieces are the stream's own (disguise removed)
         Info in = url == null ? null : INFO.get(url);
         return in == null ? null : in.format;
     }

@@ -155,7 +155,7 @@ public class TvPlayService extends Service {
         TvBrowserActivity b = TvBrowserActivity.current();
         Chromecast.Session cs = Chromecast.session();
         return s.active + "|" + s.title + "|" + (b == null ? "" : b.titleForRemote()) + "|" + (Displays.findTv(this) != null)
-                + "|" + (cs == null ? "" : cs.state.text() + cs.state.playerState) + "|" + ServerJobs.get(this).status();
+                + "|" + (cs == null ? "" : cs.state.text() + cs.state.playerState + cs.viaPhone()) + "|" + ServerJobs.get(this).status();
     }
 
     private PendingIntent activity(int code, Class<?> cls) {
@@ -168,7 +168,8 @@ public class TvPlayService extends Service {
         TvBrowserActivity b = TvBrowserActivity.current();
         String text;
         Chromecast.Session cs = Chromecast.session();
-        if (cs != null) text = "📡 Chromecast: " + cs.state.text() + (cs.state.title.isEmpty() ? "" : " · " + cs.state.title);
+        if (cs != null) text = "📡 Chromecast: " + cs.state.text() + (cs.state.title.isEmpty() ? "" : " · " + cs.state.title)
+                + (cs.viaPhone() ? " · through your phone" : "");
         else if (s.active && b != null) text = "On the TV: " + s.title + " · Browser open behind it";
         else if (s.active) text = "On the TV: " + s.title + " · phone is free";
         else if (b != null) text = "TV Browser: " + b.titleForRemote();

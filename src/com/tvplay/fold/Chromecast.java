@@ -23,6 +23,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -431,6 +432,16 @@ final class Chromecast {
         /** The requestId of the newest LOAD sent. */
         private volatile int lastLoadId = -1;
         private volatile long retriedAt = -100000;
+        /** The website player's own request headers for this video, when known (for the phone relay). */
+        volatile Map<String, String> sourceHeaders;
+        /** This video was already sent through the phone once (after the TV refused it directly). */
+        private volatile boolean relayTried;
+
+        /** The stream's own address (not the phone relay's, when it goes through the phone). */
+        String sourceUrl() { return TvRelay.source(url); }
+
+        /** True while the TV gets this video through the phone. */
+        boolean viaPhone() { return TvRelay.isRelay(url); }
         /** The web page this video came from (page casts), so you can go back to it. Never sent to the TV. */
         volatile String pageUrl;
 
@@ -476,6 +487,7 @@ final class Chromecast {
             if (closed || youtube()) return;
             url = newUrl;
             type = newType;
+            relayTried = TvRelay.isRelay(newUrl);
             resumeAt = 0;
             wanted = "PLAYING";
             state.ended = false;
@@ -875,6 +887,7 @@ final class Chromecast {
             out.shutdown();
             main.removeCallbacksAndMessages(null);
             if (session == this) session = null;
+            TvRelay.castEnded();
             changed();
         }
 
@@ -885,8 +898,35 @@ final class Chromecast {
         /** Once per video: the TV's player refused it (both a LOAD_FAILED and an idle ERROR can say so). */
         private void failPlay() {
             if (url != null && url.equals(failReported)) return;
+            if (relayInstead()) return;
             failReported = url;
-            fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
+            fail(TvRelay.isRelay(url)
+                    ? "The TV couldn't play this video, even through your phone. Try another server, or the HDMI cable."
+                    : "The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
+        }
+
+        /**
+         * The TV refused the stream itself: once, send it through the phone instead (the phone fetches it the way the
+         * website does). True if that was started.
+         */
+        private boolean relayInstead() {
+            if (youtube() || url == null || relayTried || closed || transportId == null || TvRelay.isRelay(url)) return false;
+            if (!TvRelay.enabled(c) || !StreamProbe.secure(url)) return false;
+            relayTried = true;
+            try {
+                String r = TvRelay.relay(c, device.host, url, relayHeaders(c, url, pageUrl, sourceHeaders));
+                TvLog.i("cast", "the TV couldn't play it directly; sending it through the phone");
+                url = r;
+                retriedAt = android.os.SystemClock.elapsedRealtime(); // the first try's error may still arrive
+                state.error = null;
+                ownCommand(10000);
+                sendLoad(r, type, resumeAt);
+                changed();
+                return true;
+            } catch (IOException | RuntimeException e) {
+                TvLog.w("relay", "couldn't start the phone relay: " + e.getMessage());
+                return false;
+            }
         }
 
         /**
@@ -894,7 +934,7 @@ final class Chromecast {
          * format, so the TV's player works it out itself. True if that try was sent.
          */
         private boolean retryWithoutHint() {
-            if (url == null || type == null || !type.contains("mpegurl")) return false;
+            if (url == null || type == null || !type.contains("mpegurl") || TvRelay.isRelay(url)) return false;
             if (StreamProbe.segmentFormat(url) != null || url.equals(noHintUrl) || transportId == null) return false;
             noHintUrl = url;
             retriedAt = android.os.SystemClock.elapsedRealtime();
@@ -1007,6 +1047,30 @@ final class Chromecast {
     static void setGuard(Context c, boolean on) { Prefs.sp(c).edit().putBoolean(GUARD_PREF, on).apply(); }
 
     static String loadJson(String url, String type, String title, int requestId) { return loadJson(url, type, title, requestId, 0); }
+
+    /**
+     * The headers the phone relay sends for [url]: the website player's own ([player], when known) with the
+     * browser's identity and cookies, else the page's ([page]) as the phone's own player would send them.
+     */
+    static Map<String, String> relayHeaders(Context c, String url, String page, Map<String, String> player) {
+        Map<String, String> h = new java.util.LinkedHashMap<>();
+        if (player != null && !player.isEmpty()) {
+            for (Map.Entry<String, String> e : player.entrySet()) {
+                String k = e.getKey();
+                if (k.equalsIgnoreCase("Range") || k.equalsIgnoreCase("Accept-Encoding") || k.equalsIgnoreCase("Host")) continue;
+                h.put(k, e.getValue());
+            }
+            String ua = null;
+            try { ua = android.webkit.WebSettings.getDefaultUserAgent(c); } catch (RuntimeException ignored) {}
+            h.putAll(StreamSniff.browserExtras(url, h, ua));
+            try {
+                String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty() && !h.containsKey("Cookie")) h.put("Cookie", cookie);
+            } catch (RuntimeException ignored) {}
+            return h;
+        }
+        return WatchActivity.headersFor(c, url, page);
+    }
 
     static String loadJson(String url, String type, String title, int requestId, double startAt) {
         return loadJson(url, type, title, requestId, startAt, true);

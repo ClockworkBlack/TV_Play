@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.1.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.1.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.2.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.2.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -94,6 +94,11 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`).
 - **The TV is told the stream's real format** (TS, fMP4 or packed audio); fMP4 streams used to be refused at once.
   If the format can't be read and the TV refuses, it's asked once more without a format, to work it out itself.
+- **📡 Through the phone:** when the TV can't get a stream itself (the server only lets the website's own player in,
+  or the TV's player refuses it), the phone fetches it the way the website does and hands it to the TV over your
+  Wi-Fi: on the same cast, by itself. Only that TV can fetch from it; it stops when the cast ends. Keep the phone on
+  the same Wi-Fi (it uses some battery). The server tester shows such servers as "📡 plays through your phone",
+  after the ones the TV gets itself. On by default; the Remote's "📡 Through the phone" button turns it off.
 - **Channel changes don't misfire:** after a switch the TV may still answer about the previous video (its old player
   id, a cancelled older request, its last error); none of that counts as the new channel failing any more.
 - **Your TV's refusals count per site:** a server the TV refused twice and never played (or the same site's other
@@ -151,7 +156,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-117 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+123 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
@@ -163,6 +168,7 @@ Screenshots go to `tests/build/pics`.
 | Internet | TV Browser, Chromecast, blocklist updates |
 | Network / Wi-Fi state, multicast | Finding Chromecast TVs on your Wi-Fi |
 | Foreground service, notifications | Keeps a game/page/cast running and controllable while you use other apps |
+| Wake lock | Keeps the phone awake while a cast goes 📡 through the phone (only then) |
 | Vibrate | Controller rumble test |
 | Hide overlay windows (Android 12+, no prompt) | Other apps can't draw over the browser remote (a fake keyboard, say) while you type a password |
 | Accessibility (optional, you turn it on) | Controller Guard: during a TV session Android passes key presses through it; it acts only on game-controller buttons (typing is ignored, never read or kept) to send them back to the game |
@@ -174,7 +180,8 @@ own: it only connects when you use a feature: the pages you open (with the syste
 checks), Google Search when what you type in the TV Browser isn't a web address, looking for Chromecast TVs on your
 Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
 your TV when you use YouTube on the TV (with a random remote id that is new each time TV Play starts, never saved),
-and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**
+for a cast that goes 📡 through the phone, fetching that stream for your TV (and answering only that TV on your
+Wi-Fi), and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**
 (with a generic User-Agent, not your phone's model).
 
 In the TV Browser, third-party cookies are off unless you turn them on (TV Browser → **⚙ Page options**), and a blocked pop-up's ad site is never contacted. While the phone is locked, a page on the TV keeps playing

@@ -55,6 +55,26 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.2
+
+- **Through the phone** (`TvRelay`, on by default; Remote → "📡 Through the phone…" turns it off). When the TV can't
+  get a stream itself (its server refuses the TV, or the TV's player refuses it), the phone fetches it the way the
+  website does and hands it to the TV over your Wi-Fi:
+  - A small HTTP server on the phone's **Wi-Fi address only**, on a random port, while a cast uses it. It answers
+    **only the TV being cast to** (connections from any other address are closed) and only under a random 128-bit
+    path. Plain HTTP on your local network is needed because the TV can't trust a certificate from the phone; what
+    travels on the Wi-Fi is the video itself.
+  - It serves **only** the stream it was given and the playlists, pieces and keys that stream lists (at most 4,000
+    addresses, in memory), each fetched by the phone over **https** with the website player's own headers (Referer,
+    Origin, User-Agent) and that site's cookies. The TV never gets the cookies or headers.
+  - Playlists are rewritten to the phone's addresses; video pieces disguised as images are handed over as plain
+    video (encrypted pieces are passed on untouched). Nothing is stored.
+  - It stops a few seconds after the cast ends, when turned off, or when nothing asked for 3 minutes. While it runs
+    it keeps the phone's processor and Wi-Fi awake (new permission: `WAKE_LOCK`), inside the existing foreground
+    notification, which says "through your phone".
+- The server tester ranks servers the TV can't get itself as "📡 plays through your phone" (after the ones the TV
+  gets itself) when this is on.
+
 ### Changed in 4.1
 
 - **TV history** now also counts per server family (the host minus its first part, e.g. `prod-e3.example.st` →

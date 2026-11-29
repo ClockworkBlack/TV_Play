@@ -137,7 +137,7 @@ public class BrowserActivity extends Activity {
     private TextView desktopBtn, adBtn, adInfo, blockedBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
-    private TextView castStatus, castPause, castVolDown, castVolUp, castGuard;
+    private TextView castStatus, castPause, castVolDown, castVolUp, castGuard, castRelay;
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State s) { updateCast(); }
     };
@@ -640,6 +640,19 @@ public class BrowserActivity extends Activity {
         castGuard.setTextSize(14);
         castGuard.setTag("cc:guard");
         castBox.addView(castGuard, Ui.matchWrap(this, 8));
+        castRelay = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !TvRelay.enabled(BrowserActivity.this);
+                TvRelay.setEnabled(BrowserActivity.this, on);
+                Ui.toast(BrowserActivity.this, on
+                        ? "Streams the TV can't get itself go through your phone (keep it on the same Wi-Fi; it uses its battery)."
+                        : "Off: streams the TV can't get itself won't play on the TV.");
+                updateCast();
+            }
+        });
+        castRelay.setTextSize(14);
+        castRelay.setTag("cc:relay");
+        castBox.addView(castRelay, Ui.matchWrap(this, 8));
         TextView tvTip = Ui.text(this, "While protected, pause and skip with TV Play: changes from anywhere else, including the TV's own remote, are undone. "
                 + "Other phones can still see that something is casting (shown as “TV Play”). To hide your casts from them too, turn off “Let others control your cast media” for this TV in Google Home (button below).", 12, Ui.SUB, false);
         tvTip.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), 0);
@@ -689,7 +702,7 @@ public class BrowserActivity extends Activity {
             return;
         }
         final String page = s.pageUrl;
-        CastUi.pick(this, new CastMedia.Found(s.url, s.type), s.title, new Runnable() {
+        CastUi.pick(this, new CastMedia.Found(s.sourceUrl(), s.type), s.title, new Runnable() {
             @Override public void run() {
                 Chromecast.Session now = Chromecast.session();
                 if (now != null && now.pageUrl == null) now.pageUrl = page; // same video, so same page
@@ -831,6 +844,9 @@ public class BrowserActivity extends Activity {
         castStatus.setClickable(s.sourcePage() != null);
         castStatus.setFocusable(s.sourcePage() != null);
         setIfChanged(castGuard, Chromecast.guardOn(this) ? "🛡  Protected from other devices: On" : "🛡  Protected from other devices: Off");
+        String relay = TvRelay.status();
+        setIfChanged(castRelay, (TvRelay.enabled(this) ? "📡  Through the phone when the TV can't get a stream: On" : "📡  Through the phone when the TV can't get a stream: Off")
+                + (relay != null ? "\n" + relay : ""));
         castStatus.setTextColor(st.error != null ? Ui.YELLOW : Ui.GREEN);
         setIfChanged(castPause, "PAUSED".equals(st.playerState) ? "▶  Play" : "⏸  Pause");
         castVolDown.setAlpha(st.fixedVolume ? 0.5f : 1f);
@@ -1432,16 +1448,34 @@ public class BrowserActivity extends Activity {
                     @Override public void run() {
                         final String blocked = StreamProbe.tvRefuses(f.url);
                         final int[] hist = TvHistory.of(BrowserActivity.this, f.url);
+                        final java.util.Map<String, String> player = finder.lastStreamHeaders;
+                        final boolean knownBad = blocked == null && hist[0] == 0 && hist[1] >= 2;
+                        // The TV can't get this server itself: the phone fetches it the way the website does.
+                        String viaPhone = null;
+                        if ((blocked != null || knownBad) && TvRelay.enabled(BrowserActivity.this)) {
+                            try {
+                                viaPhone = TvRelay.relay(BrowserActivity.this, tv.host, f.url, Chromecast.relayHeaders(BrowserActivity.this, f.url, url, player));
+                                TvLog.i("channel", (srv == null ? "default server" : srv) + ": "
+                                        + (blocked != null ? "refuses the TV (" + blocked + ")" : "your TV refused it " + hist[1] + "× before") + "; through the phone");
+                            } catch (java.io.IOException | RuntimeException e) {
+                                TvLog.w("relay", "couldn't start the phone relay: " + e.getMessage());
+                            }
+                        }
+                        final String relayed = viaPhone;
                         h.post(new Runnable() {
                             @Override public void run() {
                                 if (gen != directGen || isFinishing()) return;
+                                if (relayed != null) {
+                                    sendToTv(new CastMedia.Found(relayed, f.type), url, tv, ch, srv, tried, servers, player);
+                                    return;
+                                }
                                 String refused = blocked;
                                 if (refused == null && hist[0] == 0 && hist[1] >= 2 && untried(servers, tried, srv) != null) {
                                     // Your TV refused this server (or the same site's other servers) every time: don't
                                     // make it fail again; try another server first.
                                     refused = "your TV refused " + (hist[2] == 1 ? "this site's servers " : "it ") + hist[1] + "× before";
                                 }
-                                if (refused == null) { sendToTv(f, url, tv, ch, srv, tried, servers); return; }
+                                if (refused == null) { sendToTv(f, url, tv, ch, srv, tried, servers, player); return; }
                                 // This server won't let the TV in: try the next one by itself.
                                 tried.add(srv == null ? "(page default)" : srv);
                                 TvLog.w("channel", (srv == null ? "default server" : srv) + " refuses the TV (" + refused + ")");
@@ -1478,7 +1512,7 @@ public class BrowserActivity extends Activity {
 
     /** Sends the found video to the TV (switching the cast that's on, if it's on that TV). */
     private void sendToTv(final CastMedia.Found f, final String url, final Chromecast.Device tv, final String[] ch, final String srv,
-                          final java.util.Set<String> tried, final List<Servers.Server> servers) {
+                          final java.util.Set<String> tried, final List<Servers.Server> servers, java.util.Map<String, String> player) {
                 Chromecast.Session s = Chromecast.session();
                 if (s != null && !s.isClosed() && !s.youtube() && s.device.host.equals(tv.host) && s.state.error == null) {
                     s.switchTo(f.url, f.type);
@@ -1489,6 +1523,7 @@ public class BrowserActivity extends Activity {
                     s = Chromecast.cast(BrowserActivity.this, tv, f.url, f.type, ch[1]);
                 }
                 s.pageUrl = url;
+                s.sourceHeaders = player;
                 showChStatus(null);
                 if (!tried.isEmpty() && srv != null) {
                     // A different server than usual worked: the channel starts on it from now on.
@@ -1496,7 +1531,7 @@ public class BrowserActivity extends Activity {
                     TvLog.i("channel", ch[0] + " now starts on " + srv);
                     Ui.toast(BrowserActivity.this, ch[0] + " on " + tv.name + " (" + srv + ", which plays on the TV; it's now the channel's server)");
                 } else {
-                    Ui.toast(BrowserActivity.this, ch[0] + " on " + tv.name);
+                    Ui.toast(BrowserActivity.this, ch[0] + " on " + tv.name + (TvRelay.isRelay(f.url) ? " (through your phone)" : ""));
                 }
                 updateCast();
                 renderPages();
@@ -1512,13 +1547,13 @@ public class BrowserActivity extends Activity {
     private void watchTv(final Chromecast.Session s, final String url, final Chromecast.Device tv, final String[] ch, final String srv,
                          final java.util.Set<String> tried, final List<Servers.Server> servers) {
         final long gen = ++directGen;
-        final String sent = s.url;
+        final String sent = s.sourceUrl();
         final Chromecast.Listener[] l = new Chromecast.Listener[1];
         final Runnable end = new Runnable() { @Override public void run() { Chromecast.removeListener(l[0]); } };
         l[0] = new Chromecast.Listener() {
             @Override public void changed(Chromecast.State st) {
                 if (st != s.state) return;
-                if (gen != directGen || isFinishing() || !sent.equals(s.url)) { h.removeCallbacks(end); end.run(); return; }
+                if (gen != directGen || isFinishing() || !sent.equals(s.sourceUrl())) { h.removeCallbacks(end); end.run(); return; }
                 // Keeps watching even once it plays: some streams start, then fail a few seconds in.
                 if (st.error == null) return;
                 h.removeCallbacks(end);

@@ -238,6 +238,7 @@ public class QualityTest {
     }
 
     @Test public void tvHistory_remembersWhatPlayedAndWhatTheTvRefused() throws Exception {
+        TvRelay.setEnabled(app, false); // without the phone relay (RelayTest covers it)
         ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
         tv.start();
         final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),

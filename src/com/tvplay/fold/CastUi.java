@@ -97,7 +97,7 @@ final class CastUi {
     static void sendVideo(final Activity a, final CastMedia.Found f, final String title, final Runnable started) {
         Chromecast.Session s = TvBrowserActivity.pageCast();
         if (s == null) { pick(a, f, title, started); return; }
-        if (f.url.equals(s.url)) { Ui.toast(a, "That video is already playing on " + s.device.name + "."); return; }
+        if (f.url.equals(s.sourceUrl())) { Ui.toast(a, "That video is already playing on " + s.device.name + "."); return; }
         s.switchTo(f.url, f.type);
         Ui.toast(a, "Switching " + s.device.name + " to this video…");
         if (started != null) started.run();
@@ -115,7 +115,7 @@ final class CastUi {
         for (int i = 0; i < l.size(); i++) {
             CastMedia.Found f = l.get(i);
             String n = (i + 1) + ". " + f.label() + (i == 0 && l.size() > 1 ? " · newest" : "");
-            if (s != null && f.url.equals(s.url)) n = "▶  " + n + " · on the TV";
+            if (s != null && f.url.equals(s.sourceUrl())) n = "▶  " + n + " · on the TV";
             names.add(n);
         }
         if (s != null) names.add(DIFFERENT_TV);
@@ -123,7 +123,7 @@ final class CastUi {
                 .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         if (w < l.size()) sendVideo(a, l.get(w), title, started);
-                        else pick(a, new CastMedia.Found(s.url, s.type), title, started); // same video, another TV
+                        else pick(a, new CastMedia.Found(s.sourceUrl(), s.type), title, started); // same video, another TV
                     }
                 })
                 .setNegativeButton("Cancel", null));

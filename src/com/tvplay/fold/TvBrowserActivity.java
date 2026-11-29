@@ -909,15 +909,31 @@ public class TvBrowserActivity extends Activity {
             castStarted();
             return;
         }
-        if (f.url.equals(s.url)) return;
+        if (f.url.equals(s.sourceUrl())) return;
         channelAutoUntil = 0;
         // Only switch the TV if its server lets the TV in: otherwise the TV would stop playing what works.
         new Thread(new Runnable() {
             @Override public void run() {
                 final String refused = StreamProbe.tvRefuses(f.url);
+                String viaPhone = null;
+                Chromecast.Session cur = Chromecast.session();
+                if (refused != null && cur != null && TvRelay.enabled(TvBrowserActivity.this)) {
+                    try {
+                        viaPhone = TvRelay.relay(TvBrowserActivity.this, cur.device.host, f.url,
+                                Chromecast.relayHeaders(TvBrowserActivity.this, f.url, pageUrl, null));
+                    } catch (java.io.IOException | RuntimeException e) {
+                        TvLog.w("relay", "couldn't start the phone relay: " + e.getMessage());
+                    }
+                }
+                final String relayed = viaPhone;
                 h.post(new Runnable() {
                     @Override public void run() {
                         if (isFinishing()) return;
+                        if (relayed != null) {
+                            TvLog.i("channel", "TV follows through the phone to " + TvLog.url(f.url) + " (it refuses the TV: " + refused + ")");
+                            CastUi.sendVideo(TvBrowserActivity.this, new CastMedia.Found(relayed, f.type), titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
+                            return;
+                        }
                         if (refused != null) {
                             TvLog.w("channel", "not switching the TV: " + TvLog.url(f.url) + " refuses the TV (" + refused + ")");
                             show("This server doesn't let the TV in (" + refused + "). The TV keeps what it plays; try another server.", 5000);

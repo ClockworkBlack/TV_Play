@@ -73,7 +73,7 @@ public class WatchActivity extends Activity {
         Chromecast.Session s = Chromecast.session();
         if (s == null || s.isClosed() || s.state.error != null) return false;
         if (s.youtube()) return YouTubeCast.isId(s.youTubeVideo());
-        return playable(s.url, s.type) || s.sourcePage() != null; // else the site's own player
+        return playable(s.sourceUrl(), s.type) || s.sourcePage() != null; // else the site's own player
     }
 
     static boolean playable(String url, String type) {
@@ -220,7 +220,7 @@ public class WatchActivity extends Activity {
             }
             return;
         }
-        String want = s.youtube() ? "yt:" + s.youTubeVideo() : s.url;
+        String want = s.youtube() ? "yt:" + s.youTubeVideo() : s.sourceUrl();
         if (want != null && want.equals(gaveUp)) return; // keep saying why (Sync tries again)
         if (want != null && !want.equals(showing)) load(false);
         else updateStatus(s);
@@ -240,7 +240,7 @@ public class WatchActivity extends Activity {
             }
             showYouTube(id, at);
             showing = "yt:" + id;
-        } else if (!playable(s.url, s.type)) {
+        } else if (!playable(s.sourceUrl(), s.type)) {
             clearStage();
             showing = null;
             cantPlay(CastMedia.DASH.equals(s.type)
@@ -249,8 +249,8 @@ public class WatchActivity extends Activity {
             return;
         } else {
             siteButton.setVisibility(s.sourcePage() != null ? View.VISIBLE : View.GONE);
-            showVideo(s.url, at);
-            showing = s.url;
+            showVideo(s.sourceUrl(), at);
+            showing = s.sourceUrl();
         }
         updateStatus(s);
     }
@@ -343,7 +343,7 @@ public class WatchActivity extends Activity {
 
     void cantPlay(String why) {
         Chromecast.Session cs = Chromecast.session();
-        gaveUp = cs == null ? null : cs.url;
+        gaveUp = cs == null ? null : cs.sourceUrl();
         boolean site = pageOf() != null;
         siteButton.setVisibility(site ? View.VISIBLE : View.GONE);
         status.setText(why + " The TV keeps playing. "

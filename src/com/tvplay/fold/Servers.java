@@ -266,6 +266,7 @@ final class Servers {
                         r.tvPlayed = hist[0];
                         r.tvFailed = hist[1];
                         r.tvFamily = hist[2] == 1;
+                        r.relayOn = TvRelay.enabled(ctx);
                         TvLog.i("tester", s.label + ": " + r.details());
                         h.post(new Runnable() {
                             @Override public void run() {
@@ -342,19 +343,21 @@ final class Servers {
         String[] out = new String[ranked.size()];
         for (int k = 0; k < ranked.size(); k++) {
             StreamProbe.Result r = res.get(ranked.get(k));
-            out[k] = (k == 0 && r.ok && r.tvOk ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
+            out[k] = (k == 0 && r.ok && (r.tvOk || r.relayOn) ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
         }
         return out;
     }
 
     /** The best server that plays on the TV, or null. */
     static String best(Map<String, StreamProbe.Result> res, List<String> ranked) {
-        return !ranked.isEmpty() && res.get(ranked.get(0)).ok && res.get(ranked.get(0)).tvOk ? ranked.get(0) : null;
+        if (ranked.isEmpty()) return null;
+        StreamProbe.Result r = res.get(ranked.get(0));
+        return r.ok && (r.tvOk || r.relayOn) ? ranked.get(0) : null;
     }
 
     static String title(Map<String, StreamProbe.Result> res, List<String> ranked) {
         String b = best(res, ranked);
-        if (b != null) return "Best for the TV now: " + b;
+        if (b != null) return "Best for the TV now: " + b + (res.get(b).tvOk ? "" : " (through your phone)");
         for (StreamProbe.Result r : res.values()) if (r.ok) return "None plays on the TV (browser only)";
         return "No server played";
     }

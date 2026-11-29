@@ -172,6 +172,7 @@ public class FinderTest {
     }
 
     @Test public void directChannel_tvCantPlayTheStream_triesTheNextServerByItself() throws Exception {
+        TvRelay.setEnabled(app, false); // without the phone relay (RelayTest covers it)
         ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
         tv.start();
         Prefs.addChannel(app, "Game", "https://streams.example/game");
@@ -343,6 +344,7 @@ public class FinderTest {
     }
 
     @Test public void directChannel_serverThatRefusesTheTv_triesTheNextOne_andRemembersIt() throws Exception {
+        TvRelay.setEnabled(app, false); // without the phone relay: the next server
         HttpServer cdn = picky();
         StreamProbe.testAllowHttp = true;
         String base = "http://127.0.0.1:" + cdn.getAddress().getPort();
@@ -375,6 +377,34 @@ public class FinderTest {
             assertEquals("remembered", "Server 2", Prefs.channelServer(app, "https://streams.example/game"));
             rc.pause().stop().destroy();
         } finally {
+            cdn.stop(0);
+        }
+    }
+
+    @Test public void directChannel_serverThatRefusesTheTv_goesThroughThePhone() throws Exception {
+        HttpServer cdn = picky();
+        StreamProbe.testAllowHttp = true;
+        String base = "http://127.0.0.1:" + cdn.getAddress().getPort();
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        try {
+            Prefs.addChannel(app, "Game", "https://streams.example/game");
+            Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+            ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+            BrowserActivity r = rc.get();
+            r.getWindow().getDecorView().findViewWithTag("ch:1").performClick();
+            StreamFinder f = r.finder;
+            f.serversFound(srv("Server 1", "Server 2"));
+            f.sawMedia(new CastMedia.Found(base + "/pageonly/a.m3u8", CastMedia.HLS));
+            ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+            ServerTest.until(() -> Chromecast.session() != null);
+            String sent = tv.next("LOAD").getJSONObject("media").getString("contentId");
+            assertTrue(sent, TvRelay.isRelay(sent));
+            assertEquals(base + "/pageonly/a.m3u8", TvRelay.original(sent));
+            assertTrue(TvLog.text(), TvLog.text().contains("refuses the TV") && TvLog.text().contains("through the phone"));
+            rc.pause().stop().destroy();
+        } finally {
+            TvRelay.stop();
             cdn.stop(0);
         }
     }

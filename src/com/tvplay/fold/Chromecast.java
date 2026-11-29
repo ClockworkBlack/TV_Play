@@ -403,7 +403,9 @@ final class Chromecast {
     static final class Session {
         final Context c;
         final Device device;
-        final String url, type, title;
+        // The page video on the TV. Changes when you switch to another server or video on the same TV (switchTo).
+        volatile String url, type;
+        final String title;
         final String appId;                 // MEDIA_APP for videos from a page, YouTubeCast.APP for YouTube
         volatile String screenId;           // the TV YouTube app's screen id (YouTube only)
         private volatile String ytVideo;    // YouTube video to start once the screen id is known
@@ -443,6 +445,32 @@ final class Chromecast {
         }
 
         boolean youtube() { return YouTubeCast.APP.equals(appId); }
+
+        /**
+         * Another page video on the same TV, over this connection: no new connection, the TV's player stays open, and
+         * the guard treats it as yours (it doesn't switch back).
+         */
+        void switchTo(String newUrl, String newType) {
+            if (closed || youtube()) return;
+            url = newUrl;
+            type = newType;
+            resumeAt = 0;
+            wanted = "PLAYING";
+            state.ended = false;
+            state.error = null;
+            state.playerState = "";
+            ownCommand(10000);
+            if (transportId != null) {
+                loadSent = true;
+                send(transportId, NS_MEDIA, loadJson(newUrl, newType, NEUTRAL_TITLE, nextId(), 0));
+            } else {
+                loadSent = false; // sent once the TV's player is up
+            }
+            changed();
+        }
+
+        /** The YouTube video the TV is playing (or was asked to), or null. */
+        String youTubeVideo() { String v = ytCurrent; return v != null ? v : ytVideo; }
 
         /** Plays or queues a YouTube video through YouTube's service (network: runs on its own thread). */
         void youTubeCommand(final String videoId, final int startSec, final boolean queue, final YouTubeDone cb) {

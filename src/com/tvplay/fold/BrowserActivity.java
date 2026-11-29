@@ -448,12 +448,12 @@ public class BrowserActivity extends Activity {
         gh.setTextSize(14);
         gh.setTag("cc:home");
         castBox.addView(gh, Ui.matchWrap(this, 8));
-        TextView sw = Ui.button(this, "📺  Switch TV", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { switchTv(); }
-        });
-        sw.setTextSize(14);
+        LinearLayout r3 = Ui.hbox(this);
+        TextView vid = ccButton(r3, "🎞  Switch video", new Runnable() { @Override public void run() { switchVideo(); } }, true);
+        vid.setTag("cc:video");
+        TextView sw = ccButton(r3, "📺  Switch TV", new Runnable() { @Override public void run() { switchTv(); } }, false);
         sw.setTag("cc:switch");
-        castBox.addView(sw, Ui.matchWrap(this, 8));
+        castBox.addView(r3, Ui.matchWrap(this, 8));
         castBox.setVisibility(View.GONE);
         box.addView(castBox, Ui.matchWrap(this, 10));
     }
@@ -471,8 +471,31 @@ public class BrowserActivity extends Activity {
     private void switchTv() {
         Chromecast.Session s = Chromecast.session();
         if (s == null) return;
+        if (s.youtube()) {
+            // A YouTube cast has no page-video address: start the same YouTube video on the other TV.
+            String v = s.youTubeVideo();
+            if (v == null) { Ui.toast(this, "Wait until the video plays on the TV, then switch."); return; }
+            CastUi.playYouTube(this, v, s.title, new Chromecast.YouTubeDone() {
+                @Override public void done(boolean ok, String message) { Ui.toast(BrowserActivity.this, message); updateCast(); }
+            });
+            return;
+        }
         CastUi.pick(this, new CastMedia.Found(s.url, s.type), s.title, new Runnable() {
             @Override public void run() { updateCast(); }
+        });
+    }
+
+    /** Another video or server from the page you cast from, to the same TV. */
+    private void switchVideo() {
+        Chromecast.Session s = Chromecast.session();
+        if (s != null && s.youtube()) { openYouTube(this); return; } // pick the next one on YouTube
+        final TvBrowserActivity b = TvBrowserActivity.current();
+        if (b == null || b.foundMedia().isEmpty()) {
+            Ui.toast(this, "Open the page with 📡 Chromecast (above), pick a server or video and press play, then switch here.");
+            return;
+        }
+        CastUi.chooseVideo(this, b.foundMedia(), b.titleForRemote(), new Runnable() {
+            @Override public void run() { if (b.castMode()) b.castStarted(); updateCast(); }
         });
     }
 
@@ -524,8 +547,9 @@ public class BrowserActivity extends Activity {
         CastMedia.Found f = b == null ? null : b.bestMedia();
         if (f != null) {
             final TvBrowserActivity page = b;
-            CastUi.pick(this, f, b.titleForRemote(), new Runnable() {
-                @Override public void run() { if (page.castMode()) page.finish(); updateCast(); }
+            // Casting already: straight to the same TV. The page stays open, so another server or video is one tap away.
+            CastUi.sendVideo(this, f, b.titleForRemote(), new Runnable() {
+                @Override public void run() { if (page.castMode()) page.castStarted(); updateCast(); }
             });
             return;
         }

@@ -117,7 +117,7 @@ What the 2.8 version of this file (and earlier ones) said, and what the code act
   (problem 10).
 - *"They stay exported so home-screen shortcuts keep working on every launcher"* and *"JavaScript and third-party
   cookies … needed by video sites"*: listed as trade-offs; neither was needed (problems 4 and 7).
-- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 67.
+- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 68.
 
 ### Earlier releases
 

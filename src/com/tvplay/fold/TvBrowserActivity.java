@@ -84,7 +84,12 @@ public class TvBrowserActivity extends Activity {
     // Chromecast: video addresses this page loaded (the TV can play these by itself)
     private final List<CastMedia.Found> media = new java.util.concurrent.CopyOnWriteArrayList<>();
     private boolean castMode;
-    private TextView castBar;
+    private TextView castBar, videosBtn;
+    private LinearLayout castRow;
+    /** Casts change (started, switched, stopped): keep the bar's text right. */
+    private final Chromecast.Listener castListener = new Chromecast.Listener() {
+        @Override public void changed(Chromecast.State st) { updateCastBar(); }
+    };
 
     // Ad blocker state
     private volatile boolean adOn;
@@ -339,11 +344,27 @@ public class TvBrowserActivity extends Activity {
         castBar.setPadding(Math.round(px(16)), Math.round(px(14)), Math.round(px(16)), Math.round(px(14)));
         castBar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { castNow(); } });
         castBar.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { chooseMedia(); return true; } });
+        // Next to it: every video the page has loaded (each server you tried), to pick or switch with one tap.
+        videosBtn = new TextView(this);
+        videosBtn.setTag("cc:videos");
+        videosBtn.setTextColor(Color.WHITE);
+        videosBtn.setTextSize(16);
+        videosBtn.setGravity(Gravity.CENTER);
+        videosBtn.setPadding(Math.round(px(12)), Math.round(px(14)), Math.round(px(12)), Math.round(px(14)));
+        videosBtn.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
+        videosBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { chooseMedia(); } });
+        castRow = new LinearLayout(this);
+        castRow.setOrientation(LinearLayout.HORIZONTAL);
+        castRow.addView(castBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        vbp.leftMargin = Math.round(px(10));
+        castRow.addView(videosBtn, vbp);
         FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         int m = Math.round(px(12));
         cbp.setMargins(m, m, m, Math.round(px(28)));
-        root.addView(castBar, cbp);
+        root.addView(castRow, cbp);
+        Chromecast.addListener(castListener);
 
         // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
         ytBar = new LinearLayout(this);
@@ -412,6 +433,7 @@ public class TvBrowserActivity extends Activity {
             try { getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); } catch (Throwable ignored) {}
         }
         if (current.get() == this) current = new WeakReference<>(null);
+        Chromecast.removeListener(castListener);
         if (web != null && root != null) {
             root.removeView(web);
             web.destroy();
@@ -505,24 +527,55 @@ public class TvBrowserActivity extends Activity {
 
     boolean castMode() { return castMode; }
 
+    private void showCastRow(boolean show) {
+        int v = show ? View.VISIBLE : View.GONE;
+        castRow.setVisibility(v);
+        castBar.setVisibility(v);
+    }
+
+    /** The page cast that's on the TV now (not YouTube), or null. */
+    static Chromecast.Session pageCast() {
+        Chromecast.Session s = Chromecast.session();
+        return s != null && !s.isClosed() && !s.youtube() ? s : null;
+    }
+
     private void updateCastBar() {
         if (castBar == null) return;
         String vid = castMode ? YouTubeCast.videoId(pageUrl) : null;
         if (ytBar != null) ytBar.setVisibility(vid != null ? View.VISIBLE : View.GONE);
-        if (vid != null) { castBar.setVisibility(View.GONE); return; }
+        if (vid != null) { showCastRow(false); return; }
+        videosBtn.setVisibility(View.GONE);
         if (castMode && YouTubeCast.isYouTube(pageUrl)) {
             // On YouTube but not on a video yet.
-            castBar.setVisibility(View.VISIBLE);
+            showCastRow(true);
             castBar.setText("▶  YouTube: tap a video, then “Play on TV”");
             castBar.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFFE53935, 1.5f));
             return;
         }
-        boolean show = castMode && !Chromecast.active();
-        castBar.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (!show) return;
-        boolean ready = bestMedia() != null;
-        castBar.setText(ready ? "📡  Chromecast: send this video to the TV" : "📡  Chromecast: press play on the video…");
-        castBar.setBackground(Ui.round(this, ready ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
+        showCastRow(castMode);
+        if (!castMode) return;
+        CastMedia.Found f = bestMedia();
+        Chromecast.Session s = pageCast();
+        int n = media.size();
+        if (n >= 2) {
+            videosBtn.setVisibility(View.VISIBLE);
+            videosBtn.setText("☰  " + n + " videos");
+        }
+        boolean primary;
+        if (f == null) {
+            castBar.setText("📡  Chromecast: press play on the video…");
+            primary = false;
+        } else if (s != null && f.url.equals(s.url)) {
+            castBar.setText("📡  On " + s.device.name + ". Pick another server or video here to switch");
+            primary = false;
+        } else if (s != null) {
+            castBar.setText("📡  Switch " + s.device.name + " to this video");
+            primary = true;
+        } else {
+            castBar.setText("📡  Chromecast: send this video to the TV");
+            primary = true;
+        }
+        castBar.setBackground(Ui.round(this, primary ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
         castBar.setEnabled(true);
     }
 
@@ -574,32 +627,54 @@ public class TvBrowserActivity extends Activity {
     private void castNow() {
         CastMedia.Found f = bestMedia();
         if (f == null) {
-            show("Start the video on the page first (tap its ▶). If there are several videos, press and hold this bar to pick one.", 3500);
+            show("Start the video on the page first (tap its ▶). If the site has several servers, pick one and press play.", 3500);
             return;
         }
+        Chromecast.Session s = pageCast();
+        if (s != null && f.url.equals(s.url)) { chooseMedia(); return; } // already on the TV: offer the others
         castMedia(f);
     }
 
-    /** Hold the blue bar: choose the video, if the page has several. */
-    private void chooseMedia() {
-        final List<CastMedia.Found> l = foundMedia();
-        if (l.size() < 2) { castNow(); return; }
-        String[] names = new String[l.size()];
-        for (int i = 0; i < l.size(); i++) names[i] = l.get(i).label();
-        Ui.show(Ui.dialog(this).setTitle("Which video?").setItems(names, new android.content.DialogInterface.OnClickListener() {
-            @Override public void onClick(android.content.DialogInterface d, int w) { castMedia(l.get(w)); }
-        }).setNegativeButton("Cancel", null));
-    }
-
-    private void castMedia(final CastMedia.Found f) {
-        CastUi.pick(this, f, titleForRemote(), new Runnable() {
-            @Override public void run() {
-                // The TV streams it by itself now: close the page so it doesn't play twice.
-                Ui.toast(TvBrowserActivity.this, "Playing on the TV. Your phone is free: control it from the TV Play notification or Browser remote.");
-                finish();
-            }
+    /** Every video this page loaded, newest first (the server you picked last is on top). */
+    void chooseMedia() {
+        List<CastMedia.Found> l = foundMedia();
+        if (l.isEmpty()) { castNow(); return; }
+        CastUi.chooseVideo(this, l, titleForRemote(), new Runnable() {
+            @Override public void run() { castStarted(); }
         });
     }
+
+    /** Sends [f]: to the TV that's casting now (no need to pick it again), otherwise to a TV you pick. */
+    private void castMedia(final CastMedia.Found f) {
+        CastUi.sendVideo(this, f, titleForRemote(), new Runnable() {
+            @Override public void run() { castStarted(); }
+        });
+    }
+
+    /**
+     * The TV plays the video by itself now. The page stays open (quiet) so you can try another server or video and
+     * switch with one tap; Back closes it.
+     */
+    void castStarted() {
+        if (isFinishing() || web == null) return;
+        pageCasting = true;
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();v.muted=true;})", null);
+        h.removeCallbacks(quietPhone);
+        h.postDelayed(quietPhone, 1500);
+        show("Playing on the TV. To switch, pick another server or video here and tap the blue bar. Back closes this page.", 5000);
+        updateCastBar();
+    }
+
+    private boolean pageCasting;
+
+    /** While a page video plays on the TV, the phone's copy stays muted. Not paused: a server you start must load. */
+    private final Runnable quietPhone = new Runnable() {
+        @Override public void run() {
+            if (!pageCasting || web == null || pageCast() == null) return;
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
+            h.postDelayed(this, 1500);
+        }
+    };
 
     /** For "Clear data": empties this page's cache and back/forward history. */
     void clearCacheAndHistory() {
@@ -638,6 +713,7 @@ public class TvBrowserActivity extends Activity {
     void back() {
         if (customView != null) { hideCustom(); return; }
         if (web != null && web.canGoBack()) web.goBack();
+        else if (castMode) finish(); // the phone page for Chromecast: nothing to go back to, so close it
         else show("Start of this page's history");
     }
 

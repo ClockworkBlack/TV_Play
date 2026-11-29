@@ -12,12 +12,18 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   chime on the TV, and walks you through fixing it.
 - **Picture doesn't fill the TV.** Tells DeX (the TV gets its own screen) apart from Screen mirroring, picks the TV's
   best resolution and refresh rate, and turns on the TV's low-lag game mode (ALLM) during games when the TV offers it.
+  **Smooth first:** the sharpest resolution the TV offers at 60 Hz; if a hub only carries 4K at 30 Hz, TV Play uses
+  1080p 60 Hz and says why. **Films without judder:** in the TV Browser, TV Play measures the video's frame rate and
+  switches the TV to a matching rate (24 Hz for films, 50 Hz for 25/50 fps TV) when the TV offers it, then back when the
+  video stops (Tools → Settings to turn off). **Best settings for this TV** (main screen → TV → Details, and Picture
+  check) lists what TV Play does by itself and what to set in the TV's menu.
 - **Games and any app full screen on the TV**, while the phone stays free for other things. Game files open straight
   into the game in ARMSX2, NetherSX2 (AetherSX2) and PPSSPP. Other emulators and game-streaming apps (RetroArch, Dolphin,
   DuckStation, Lemuroid, Moonlight, Steam Link, PS Remote Play, Xbox Game Pass, GeForce NOW) are offered when installed,
   and **+ Add app** puts any other app on the list.
 - **TV Browser:** a web page on the TV with a phone remote (touchpad, typing, controller support), ad and pop-up
-  blocking that learns, and saved pages.
+  blocking that learns, and saved pages. **🔗 Copy link** copies the page you're on (hold it to share); **📋 Paste link**
+  opens a link you copied.
 - **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
   **Switching is one tap:** after you cast, the page stays open on the phone (muted). Pick another server or video
@@ -81,7 +87,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-68 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+69 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

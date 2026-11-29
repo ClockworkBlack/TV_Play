@@ -98,13 +98,25 @@ public class BrowserActivity extends Activity {
         TextView go = Ui.button(this, "📺  Show on TV", Ui.PRIMARY, new View.OnClickListener() {
             @Override public void onClick(View v) { showTyped(); }
         });
-        TextView paste = Ui.button(this, "Paste link", Ui.NORMAL, new View.OnClickListener() {
+        TextView paste = Ui.button(this, "📋  Paste link", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { paste(); }
         });
+        paste.setTextSize(14);
+        paste.setTag("link:paste");
+        // Copy the page you're on (on the TV, or on the phone for Chromecast), to paste anywhere. Hold to share it.
+        TextView copy = Ui.button(this, "🔗  Copy link", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { copyLink(); }
+        });
+        copy.setTextSize(14);
+        copy.setTag("link:copy");
+        copy.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { shareLink(); return true; } });
         row.addView(go, Ui.weight(this, 1.4f, 0));
         LinearLayout.LayoutParams pp = Ui.weight(this, 1f, 0);
-        pp.leftMargin = Ui.dp(this, 10);
+        pp.leftMargin = Ui.dp(this, 8);
         row.addView(paste, pp);
+        LinearLayout.LayoutParams cpp = Ui.weight(this, 1f, 0);
+        cpp.leftMargin = Ui.dp(this, 8);
+        row.addView(copy, cpp);
         box.addView(row, Ui.matchWrap(this, 10));
 
         TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
@@ -630,6 +642,42 @@ public class BrowserActivity extends Activity {
         if (GameLauncher.startOnTv(this, i, tv, false) == GameLauncher.ON_PHONE) {
             Ui.toast(this, "It opened on the phone. In DeX, use the window's menu to move it to the TV.");
         }
+    }
+
+    /** The page you're on: the one open on the TV (or on the phone for Chromecast), else what's in the address box. */
+    String currentLink() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        String u = b == null ? null : b.urlForRemote();
+        if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) return u;
+        return TvBrowserActivity.normalize(address.getText().toString());
+    }
+
+    /** Links that look like they carry a sign-in or a key: the clipboard preview hides them (Android 13+). */
+    static boolean looksPrivate(String url) {
+        String u = url.toLowerCase(java.util.Locale.ROOT);
+        return u.matches("^https?://[^/]*@.*") || u.matches(".*[?&#](token|access_token|id_token|code|key|apikey|api_key|auth|sig|signature|session|sid|password|pass)=.*");
+    }
+
+    void copyLink() {
+        String u = currentLink();
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (u == null || cm == null) { Ui.toast(this, "Open a page first, then copy its link."); return; }
+        ClipData clip = ClipData.newPlainText("TV Play link", u);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && looksPrivate(u)) {
+            android.os.PersistableBundle extra = new android.os.PersistableBundle();
+            extra.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extra);
+        }
+        cm.setPrimaryClip(clip);
+        // Android 13+ shows its own "Copied" confirmation.
+        if (android.os.Build.VERSION.SDK_INT < 33) Ui.toast(this, "Link copied: " + u);
+    }
+
+    void shareLink() {
+        String u = currentLink();
+        if (u == null) { Ui.toast(this, "Open a page first, then share its link."); return; }
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u);
+        try { startActivity(Intent.createChooser(send, "Share link")); } catch (RuntimeException e) { copyLink(); }
     }
 
     private void paste() {

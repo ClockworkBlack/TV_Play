@@ -90,6 +90,9 @@ final class Prefs {
     static void setTvInset(Context c, int v) { sp(c).edit().putInt("o.inset", Math.max(0, Math.min(8, v))).apply(); }
 
     static boolean bestPicture(Context c) { return sp(c).getBoolean("o.best", true); }
+    /** TV Browser videos: switch the TV to the video's frame rate (24, 25, 50 Hz…) so films don't judder. */
+    static boolean matchFrameRate(Context c) { return sp(c).getBoolean("o.fps", true); }
+    static void setMatchFrameRate(Context c, boolean v) { sp(c).edit().putBoolean("o.fps", v).apply(); }
     static void setBestPicture(Context c, boolean v) { sp(c).edit().putBoolean("o.best", v).apply(); }
 
     /** Desktop sites use a TV's big screen far better than phone layouts, so that's the default. */

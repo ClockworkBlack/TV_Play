@@ -391,8 +391,9 @@ public class TvBrowserActivity extends Activity {
 
         setContentView(root);
         if (castMode) Ui.applyInsets(root, 0); else immersive();
-        TvQuality.apply(this, false);
+        applyPicture();
         applyInset();
+        h.postDelayed(fpsPoll, 3000);
         current = new WeakReference<>(this);
         dm = getSystemService(DisplayManager.class);
         if (dm != null) dm.registerDisplayListener(displayListener, h);
@@ -443,6 +444,76 @@ public class TvBrowserActivity extends Activity {
         TvPlayService.update(this);
     }
 
+    // ------------------------------------------------------------------ picture: match the video's frame rate
+
+    /**
+     * Measures the frame rate of the video playing on the page (frames shown per second of video). Plain page script,
+     * read back with evaluateJavascript (no bridge into the app). 'none' = nothing playing, 'wait' = measuring.
+     */
+    static final String FPS_JS = "(function(){try{var v=[].slice.call(document.querySelectorAll('video')).filter(function(x){"
+            + "return !x.paused&&!x.ended&&x.readyState>2&&x.videoWidth>0})[0];if(!v)return 'none';"
+            + "if(!v.requestVideoFrameCallback)return 'wait';var s=v.__tvpFps;"
+            + "if(!s){s=v.__tvpFps={t0:-1};var cb=function(now,md){if(s.t0<0||md.mediaTime<s.t0){s.t0=md.mediaTime;s.f0=md.presentedFrames;s.dt=0;}"
+            + "else{s.dt=md.mediaTime-s.t0;s.df=md.presentedFrames-s.f0;}v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb);return 'wait';}"
+            + "if(!s.dt||s.dt<2)return 'wait';var r=s.df/s.dt;if(s.dt>8)s.t0=-1;return String(r)}catch(e){return 'none'}})()";
+
+    private int videoModeId = -1, quietPolls;
+
+    private final Runnable fpsPoll = new Runnable() {
+        @Override public void run() {
+            if (web == null || isFinishing()) return;
+            h.postDelayed(this, 3000);
+            Display d = Displays.displayOf(TvBrowserActivity.this);
+            if (castMode || d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+            if (!Prefs.bestPicture(TvBrowserActivity.this) || !Prefs.matchFrameRate(TvBrowserActivity.this)) {
+                if (videoModeId != -1) { videoModeId = -1; applyPicture(); }
+                return;
+            }
+            web.evaluateJavascript(FPS_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String v) { onVideoFps(v == null ? "none" : v.replace("\"", "")); }
+            });
+        }
+    };
+
+    /** A measurement came back: switch the TV to a matching rate, or back to normal once the video has stopped. */
+    void onVideoFps(String v) {
+        Display d = Displays.displayOf(this);
+        if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+        if ("none".equals(v)) {
+            if (++quietPolls >= 3 && videoModeId != -1) {
+                videoModeId = -1;
+                applyPicture();
+                show("TV back to " + TvQuality.modeText(TvQuality.bestMode(d)), 2500);
+            }
+            return;
+        }
+        double fps;
+        try { fps = TvQuality.snapFps(Double.parseDouble(v)); } catch (NumberFormatException e) { return; }
+        if (fps <= 0) return;
+        quietPolls = 0;
+        Display.Mode best = TvQuality.bestMode(d), m = TvQuality.videoMode(d, fps);
+        int want = m == null || best == null || m.getModeId() == best.getModeId() ? -1 : m.getModeId();
+        if (want == videoModeId) return;
+        videoModeId = want;
+        applyPicture();
+        if (want != -1) show("🎬  TV set to " + TvQuality.modeText(m) + " to match this " + String.format(java.util.Locale.US, "%.3g", fps)
+                + " fps video (smoother motion)", 3500);
+    }
+
+    /** Best picture for the TV (Tools → Settings), or the video-matching mode while one plays. */
+    private void applyPicture() {
+        TvQuality.apply(this, false);
+        if (videoModeId == -1) return;
+        Display d = Displays.displayOf(this);
+        if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = videoModeId;
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** The page's renderer is gone: this WebView can't be used again. Close the page, keep the rest of TV Play running. */
     private void closeAfterRendererGone() {
         WebView v = web;
@@ -459,7 +530,7 @@ public class TvBrowserActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && !castMode) { immersive(); TvQuality.apply(this, false); }
+        if (hasFocus && !castMode) { immersive(); applyPicture(); }
     }
 
     private void immersive() {

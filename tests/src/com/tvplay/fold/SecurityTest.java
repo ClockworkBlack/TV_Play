@@ -333,6 +333,33 @@ public class SecurityTest {
         assertFalse("Clear data removes a left-over one too", Prefs.sp(app).contains(YouTubeCast.OLD_ID_PREF));
     }
 
+    /** Copy link: copies the page you're on; links that carry a key are hidden from the clipboard preview. */
+    @Test public void browser_copyLink_ofThePageYoureOn() {
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class,
+                new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/watch/7")).setup();
+        ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity a = c.get();
+        ShadowLooper.idleMainLooper();
+        assertEquals("https://streams.example/watch/7", a.currentLink());
+        a.getWindow().getDecorView().findViewWithTag("link:copy").performClick();
+        android.content.ClipboardManager cm = app.getSystemService(android.content.ClipboardManager.class);
+        assertEquals("https://streams.example/watch/7", cm.getPrimaryClip().getItemAt(0).getText().toString());
+        assertFalse(cm.getPrimaryClip().getDescription().getExtras() != null
+                && cm.getPrimaryClip().getDescription().getExtras().getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE));
+        assertTrue(BrowserActivity.looksPrivate("https://cdn.x/live.m3u8?token=abc"));
+        assertTrue(BrowserActivity.looksPrivate("https://me:pw@site.example/"));
+        assertFalse(BrowserActivity.looksPrivate("https://www.youtube.com/watch?v=abc"));
+        bc.pause().stop().destroy();
+        ShadowLooper.idleMainLooper();
+        // No page open: the address box.
+        EditText address = (EditText) SmokeTest.findType(a.getWindow().getDecorView(), EditText.class);
+        address.setText("news.example/today");
+        assertEquals("https://news.example/today", a.currentLink());
+        a.copyLink();
+        assertEquals("https://news.example/today", cm.getPrimaryClip().getItemAt(0).getText().toString());
+        c.pause().stop().destroy();
+    }
+
     /** A flood of fake TV announcements on the Wi-Fi can't grow the chooser without end. */
     @Test public void chromecast_deviceListIsBounded() {
         Chromecast.Finder f = new Chromecast.Finder(app, null);

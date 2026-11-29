@@ -420,6 +420,7 @@ public class MainActivity extends Activity {
             card.addView(statusRow("st:tv", Ui.GREEN, wl ? "TV connected wirelessly" : "TV connected · own screen (DeX)",
                     Displays.name(tv) + " · " + Displays.describe(tv)
                             + "\nBest picture: " + best + (TvQuality.gameModeSupported(tv) ? " · TV Game Mode during games" : "")
+                            + (TvQuality.limitText(tv) != null ? "\n⚠ Sharpest mode isn't smooth on this connection: tap Details" : "")
                             + (wl ? "\nWi-Fi adds a little lag; the cable is best for games." : ""), "Details",
                     new View.OnClickListener() { @Override public void onClick(View v) { tvInfo(tv); } }));
         } else if (Displays.mirroring(this)) {
@@ -1048,11 +1049,12 @@ public class MainActivity extends Activity {
             "Full-screen games on TV",
             "Black phone screen during games",
             "Keep running in background",
-            "Auto best picture & TV Game Mode"};
+            "Auto best picture & TV Game Mode",
+            "Match the TV to the video's frame rate (smooth films)"};
 
     /** The on/off settings, in one place. Each switch applies as soon as you tap it; nothing changes otherwise. */
     void settings() {
-        final boolean[] on = {Prefs.fullscreenOnTv(this), Prefs.blackScreen(this), Prefs.background(this), Prefs.bestPicture(this)};
+        final boolean[] on = {Prefs.fullscreenOnTv(this), Prefs.blackScreen(this), Prefs.background(this), Prefs.bestPicture(this), Prefs.matchFrameRate(this)};
         Ui.show(Ui.dialog(this).setTitle("Settings")
                 .setMultiChoiceItems(SETTINGS, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which, boolean now) { applySetting(which, now); }
@@ -1080,6 +1082,9 @@ public class MainActivity extends Activity {
             case 3:
                 Prefs.setBestPicture(this, now);
                 ControllerGuardService.sessionChanged();
+                break;
+            case 4:
+                Prefs.setMatchFrameRate(this, now);
                 break;
             default:
                 break;

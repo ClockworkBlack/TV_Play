@@ -28,7 +28,7 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 | Control | Result | How TV Play meets it |
 | --- | :---: | --- |
 | **STORAGE-1** Stores sensitive data securely | ✅ | No credentials or personal data of its own. Settings live in app-private storage (`MODE_PRIVATE`). Website logins are the WebView's own cookie store. |
-| **STORAGE-2** Prevents leakage of sensitive data | ✅ | No logging. No cloud backup (Android 11 rules + Android 12+ extraction rules). No external storage. Passwords typed for a TV page are masked, never learned by the keyboard, and the screen is blocked from screenshots and the recent-apps preview while they're shown. What was typed while hidden is cleared from the phone's box when hiding ends and when you leave the screen, never shown in clear. Notifications have a lock-screen version without page or video names. Web pages can't read the phone's files. |
+| **STORAGE-2** Prevents leakage of sensitive data | ✅ | No logging. No cloud backup (Android 11 rules + Android 12+ extraction rules). No external storage. Passwords typed for a TV page are masked, never learned by the keyboard, and the screen is blocked from screenshots and the recent-apps preview while they're shown. What was typed while hidden is cleared from the phone's box when hiding ends and when you leave the screen, never shown in clear. **Copy link** marks links that look like they carry a key or sign-in (token=, code=, sig=…, or a user:password@) as sensitive, so Android's clipboard preview hides them. Notifications have a lock-screen version without page or video names. Web pages can't read the phone's files. |
 | **CRYPTO-1** Strong, current cryptography | ➖ | No custom cryptography. Network encryption is the platform's TLS. |
 | **CRYPTO-2** Key management | ➖ | No keys in the app. Signing keys are kept out of the repository; `build.sh` creates a 3072-bit RSA key with a random password (or uses yours) and signs with APK Signature Scheme v3 (no old v1/JAR signature; check with `apksigner verify --verbose`). |
 | **AUTH-1/2/3** Authentication | ➖ | No accounts, logins or local lock. Website logins are handled by the sites themselves. TV Play relies on the phone's lock: while it's locked, a page on the TV keeps playing but can't be used. |
@@ -117,7 +117,7 @@ What the 2.8 version of this file (and earlier ones) said, and what the code act
   (problem 10).
 - *"They stay exported so home-screen shortcuts keep working on every launcher"* and *"JavaScript and third-party
   cookies … needed by video sites"*: listed as trade-offs; neither was needed (problems 4 and 7).
-- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 68.
+- Test counts: the 2.8 README said 51 tests and this file said 48. There are now 69.
 
 ### Earlier releases
 

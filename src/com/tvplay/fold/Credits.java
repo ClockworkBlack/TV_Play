@@ -18,6 +18,7 @@ final class Credits {
     static final String CREDITS = DIR + "CREDITS.txt";
     static final String MIT_STEVENBLACK = DIR + "StevenBlack-hosts-LICENSE.txt";
     static final String GPL_HAGEZI = DIR + "HaGeZi-dns-blocklists-LICENSE.txt";
+    static final String APACHE_HLSJS = DIR + "hls.js-LICENSE.txt";
 
     static void show(final Activity a) {
         Ui.show(Ui.dialog(a).setTitle("Credits & licenses")
@@ -28,7 +29,9 @@ final class Credits {
                 .setNeutralButton("HaGeZi license", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { license(a, "HaGeZi blocklists (GPL-3.0)", GPL_HAGEZI); }
                 })
-                .setNegativeButton("Close", null));
+                .setNegativeButton("hls.js license", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { license(a, "hls.js (Apache-2.0)", APACHE_HLSJS); }
+                }));
     }
 
     private static void license(final Activity a, String title, String file) {

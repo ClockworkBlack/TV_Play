@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.3.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.3.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.4.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.4.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -53,8 +53,12 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   browser remote or notification) to see it on the phone as well, for example to check in from another room. It
   starts muted, stays within a few seconds of the TV, pauses and switches video with it, and shrinks to a small
   picture-in-picture window when you leave. The phone streams its own copy (so it uses data and battery while open);
-  the TV keeps playing whatever you do, and closing it never stops the TV. Works for page videos (HLS, MP4, WebM) and
-  YouTube casts; DASH-only streams can't play on the phone's built-in player, which it says.
+  the TV keeps playing whatever you do, and closing it never stops the TV. Works for page videos and YouTube casts.
+  Streams are asked for the way the site's own page asks (its address as Referer, the browser's identity and cookies).
+  If the phone's built-in player still can't play one, a browser player (hls.js) running as part of the site's page
+  tries next; if that can't either (or for DASH), **🌐 Use the site's player** opens the page the video came from, so
+  its own player plays it here. (A Chromecast can't send its picture back to the phone, so the phone always streams
+  its own copy.)
 - **Show on TV without a TV screen** (a TV with only Chromecast): the page opens on the phone with the blue
   Chromecast bar, so its video goes to the TV in one more tap. Wireless DeX help is one tap away.
 - **Copy and paste links on the page:** hold a link to copy, open or share it (holding text still selects it). The
@@ -101,7 +105,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-79 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+82 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

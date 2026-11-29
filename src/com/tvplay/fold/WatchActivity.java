@@ -49,7 +49,7 @@ public class WatchActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
     private FrameLayout stage;
     private LinearLayout controls;
-    private TextView status, muteButton;
+    private TextView status, muteButton, siteButton;
     VideoView video;
     WebView web;
     private MediaPlayer mp;
@@ -73,7 +73,7 @@ public class WatchActivity extends Activity {
         Chromecast.Session s = Chromecast.session();
         if (s == null || s.isClosed() || s.state.error != null) return false;
         if (s.youtube()) return YouTubeCast.isId(s.youTubeVideo());
-        return playable(s.url, s.type);
+        return playable(s.url, s.type) || s.sourcePage() != null; // else the site's own player
     }
 
     static boolean playable(String url, String type) {
@@ -118,6 +118,13 @@ public class WatchActivity extends Activity {
             @Override public void onClick(View v) { finish(); }
         }).setTag("watch:close");
         controls.addView(row, Ui.matchWrap(this, 8));
+        siteButton = Ui.button(this, "🌐  Use the site's player", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { openSitePlayer(); }
+        });
+        siteButton.setTextSize(14);
+        siteButton.setTag("watch:site");
+        siteButton.setVisibility(View.GONE);
+        controls.addView(siteButton, Ui.matchWrap(this, 8));
         TextView note = Ui.text(this, "The TV keeps playing by itself; closing this never stops it. Your phone streams its own copy, "
                 + "so it uses data (Wi-Fi or mobile) and battery while open.", 12, Ui.DIM, false);
         note.setPadding(0, Ui.dp(this, 8), 0, 0);
@@ -203,12 +210,14 @@ public class WatchActivity extends Activity {
             return;
         }
         String want = s.youtube() ? "yt:" + s.youTubeVideo() : s.url;
+        if (want != null && want.equals(gaveUp)) return; // keep saying why (Sync tries again)
         if (want != null && !want.equals(showing)) load(false);
         else updateStatus(s);
     }
 
     /** (Re)loads the cast's video on the phone, starting where the TV is. */
     void load(boolean force) {
+        if (force) gaveUp = null;
         Chromecast.Session s = Chromecast.session();
         if (s == null || s.isClosed()) { follow(); return; }
         int at = (int) Math.max(0, Math.floor(s.state.position()));
@@ -223,11 +232,12 @@ public class WatchActivity extends Activity {
         } else if (!playable(s.url, s.type)) {
             clearStage();
             showing = null;
-            status.setText(CastMedia.DASH.equals(s.type)
-                    ? "This video uses a format (DASH) the phone's player can't show. It's still playing on the TV."
-                    : "This video can't be shown on the phone. It's still playing on the TV.");
+            cantPlay(CastMedia.DASH.equals(s.type)
+                    ? "This video's format (DASH) can't play in TV Play's phone players."
+                    : "This video can't play in TV Play's phone players.");
             return;
         } else {
+            siteButton.setVisibility(s.sourcePage() != null ? View.VISIBLE : View.GONE);
             showVideo(s.url, at);
             showing = s.url;
         }
@@ -244,6 +254,7 @@ public class WatchActivity extends Activity {
 
     private void showVideo(String url, final int at) {
         clearStage();
+        player = 1;
         video = new VideoView(this);
         video.setTag("watch:video");
         // Never take audio focus: the phone's copy must not pause your music or other apps.
@@ -252,31 +263,186 @@ public class WatchActivity extends Activity {
             @Override public void onPrepared(MediaPlayer p) {
                 mp = p;
                 prepared = true;
+                h.removeCallbacks(nativeWatchdog);
                 applyMute();
                 if (at > 0 && video.getDuration() > 0) video.seekTo(at * 1000);
                 Chromecast.Session s = Chromecast.session();
                 if (s == null || !"PAUSED".equals(s.state.playerState)) video.start();
             }
         });
+        final String streamUrl = url;
         video.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             @Override public boolean onError(MediaPlayer p, int what, int extra) {
-                status.setText("The phone couldn't play this stream (the site may only allow one viewer). It's still playing on the TV.");
+                nativeFailed(streamUrl);
                 return true;
             }
         });
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         stage.addView(video, lp);
-        video.setVideoURI(Uri.parse(url));
+        // Ask for the stream the way the site's own page does (its address as Referer, the browser's identity and
+        // cookies): many streams refuse anything else, which is why a plain request fails while the TV plays.
+        video.setVideoURI(Uri.parse(url), headersFor(this, url, pageOf()));
+        // Some streams never answer the built-in player at all: give it a while, then try the next player.
+        h.removeCallbacks(nativeWatchdog);
+        nativeWatchdog = new Runnable() { @Override public void run() { if (!prepared && video != null) nativeFailed(streamUrl); } };
+        h.postDelayed(nativeWatchdog, NATIVE_TIMEOUT_MS);
+    }
+
+    static final int NATIVE_TIMEOUT_MS = 12000, WEB_TIMEOUT_MS = 20000;
+    private Runnable nativeWatchdog = new Runnable() { @Override public void run() {} };
+    /** Which player is on: 1 the phone's built-in one, 2 the browser player (hls.js). */
+    int player;
+
+    private String pageOf() {
+        Chromecast.Session s = Chromecast.session();
+        return s == null ? null : s.sourcePage();
+    }
+
+    /** The headers the site's page would send for its video. */
+    static java.util.Map<String, String> headersFor(Context c, String url, String page) {
+        java.util.Map<String, String> m = new java.util.HashMap<>();
+        try { m.put("User-Agent", WebSettings.getDefaultUserAgent(c)); } catch (RuntimeException ignored) {}
+        if (page != null && page.startsWith("https://")) {
+            m.put("Referer", page);
+            Uri p = Uri.parse(page);
+            if (p.getHost() != null) m.put("Origin", "https://" + p.getHost());
+        }
+        try {
+            String cookie = CookieManager.getInstance().getCookie(url);
+            if (cookie != null && !cookie.isEmpty()) m.put("Cookie", cookie);
+        } catch (RuntimeException ignored) {}
+        return m;
+    }
+
+    /** The built-in player gave up: try the browser player, which plays streams the way websites do. */
+    void nativeFailed(String url) {
+        h.removeCallbacks(nativeWatchdog);
+        if (isFinishing() || !url.equals(showing) || player != 1) return;
+        Chromecast.Session s = Chromecast.session();
+        int at = s == null ? 0 : (int) Math.max(0, Math.floor(s.state.position()));
+        status.setText("Trying another player…");
+        showWebPlayer(url, at);
+    }
+
+    /** Neither player could show it: offer the site's own player (the page the video came from). */
+    /** The video neither player could show (not retried on its own; Sync tries again). */
+    String gaveUp;
+
+    void cantPlay(String why) {
+        Chromecast.Session cs = Chromecast.session();
+        gaveUp = cs == null ? null : cs.url;
+        boolean site = pageOf() != null;
+        siteButton.setVisibility(site ? View.VISIBLE : View.GONE);
+        status.setText(why + " The TV keeps playing. "
+                + (site ? "Tap “Use the site's player” to watch it on the site's page here (it streams its own copy)."
+                        : "Cast it from TV Play's browser to be able to use the site's own player here."));
+    }
+
+    /** Opens the page the video came from on the phone, with its own player and sound allowed. The TV is untouched. */
+    void openSitePlayer() {
+        String page = pageOf();
+        if (page == null) return;
+        startActivity(new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, page)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .putExtra(TvBrowserActivity.EXTRA_SOURCE, true)
+                .putExtra(TvBrowserActivity.EXTRA_WATCH, true));
+        finish();
+    }
+
+    private static String hlsJs;
+
+    private String hlsJs() {
+        if (hlsJs != null) return hlsJs;
+        try (java.io.InputStream in = getAssets().open("player/hls.light.min.js")) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+            hlsJs = new String(b.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            hlsJs = "";
+        }
+        return hlsJs;
+    }
+
+    /** The page the browser player runs in: a bare video element, with hls.js for HLS streams. */
+    static String playerHtml(String hlsJs, String url, boolean hls, int at) {
+        return "<!doctype html><html><head><meta name=viewport content=\"width=device-width,initial-scale=1\">"
+                + "<style>html,body{margin:0;height:100%;background:#000}video{width:100%;height:100%;object-fit:contain}</style>"
+                + "</head><body><video id=v playsinline muted autoplay></video>"
+                + (hls ? "<script>" + hlsJs.replace("</script", "<\\/script") + "</script>" : "")
+                + "<script>(function(){var v=document.getElementById('v'),src=" + org.json.JSONObject.quote(url) + ",at=" + at + ";"
+                + "window.__tvpErr='';"
+                + "v.addEventListener('loadedmetadata',function(){if(at>0&&isFinite(v.duration)&&v.duration>0)v.currentTime=at;},{once:true});"
+                + "v.addEventListener('error',function(){window.__tvpErr='video';});"
+                + (hls ? "if(window.Hls&&Hls.isSupported()){var h=new Hls({enableWorker:false});"
+                        + "h.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal)window.__tvpErr=d.type||'fatal';});"
+                        + "h.loadSource(src);h.attachMedia(v);}else{v.src=src;}" : "v.src=src;")
+                + "var p=v.play();if(p&&p.catch)p.catch(function(){});})();</script></body></html>";
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void showYouTube(String id, int at) {
+    private void showWebPlayer(final String url, int at) {
         clearStage();
-        web = new WebView(this);
-        web.setTag("watch:web");
-        WebSettings ws = web.getSettings();
-        ws.setJavaScriptEnabled(true); // YouTube's player needs it
+        player = 2;
+        showing = url;
+        web = hardenedWebView();
+        web.setTag("watch:player");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; } // a player, not a browser
+            @Override public void onPageFinished(WebView v, String u) { syncNow(); }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (v == web) { stage.removeView(web); web.destroy(); web = null; showing = null; }
+                cantPlay("The player stopped.");
+                return true;
+            }
+        });
+        stage.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Run it as part of the site's page (its address as the base), so the stream sees the same Origin and Referer
+        // as when the site plays it.
+        String page = pageOf();
+        String base = page != null && page.startsWith("https://") ? page : url;
+        Chromecast.Session s = Chromecast.session();
+        boolean hls = s == null || !CastMedia.MP4.equals(s.type) && !CastMedia.WEBM.equals(s.type);
+        web.loadDataWithBaseURL(base, playerHtml(hlsJs(), url, hls, at), "text/html", "utf-8", null);
+        webStartedAt = android.os.SystemClock.elapsedRealtime();
+    }
+
+    private long webStartedAt;
+
+    /** The browser player reports a fatal error, or never gets going: offer the site's own player. */
+    private void checkWebPlayer() {
+        if (player != 2 || web == null) return;
+        final WebView w = web;
+        w.evaluateJavascript("(function(){var v=document.querySelector('video');"
+                + "return (window.__tvpErr||'')+'|'+(v?v.readyState:0)+'|'+(v?v.currentTime:0);})()", new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String r) { if (w == web) webPlayerReport(r); }
+        });
+    }
+
+    /** "error|readyState|time" from the browser player. */
+    void webPlayerReport(String r) {
+        if (player != 2 || r == null) return;
+        String[] p = r.replace("\"", "").split("\\|");
+        boolean err = p.length > 0 && !p[0].isEmpty() && !"null".equals(p[0]);
+        boolean going = p.length > 1 && !"0".equals(p[1]) && !"1".equals(p[1]);
+        boolean late = android.os.SystemClock.elapsedRealtime() - webStartedAt > WEB_TIMEOUT_MS;
+        if (err || (!going && late)) {
+            clearStage();
+            showing = null;
+            player = 0;
+            cantPlay("This stream won't play outside the site's own page.");
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView hardenedWebView() {
+        WebView w = new WebView(this);
+        WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(true); // the players need it
         ws.setDomStorageEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(false);
@@ -284,8 +450,16 @@ public class WatchActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setSafeBrowsingEnabled(true);
         ws.setGeolocationEnabled(false);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
-        web.setBackgroundColor(Color.BLACK);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
+        w.setBackgroundColor(Color.BLACK);
+        return w;
+    }
+
+    private void showYouTube(String id, int at) {
+        clearStage();
+        player = 0;
+        web = hardenedWebView();
+        web.setTag("watch:web");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 return !youTubeHost(r.getUrl()); // stay on YouTube (and its sign-in/consent pages)
@@ -337,6 +511,7 @@ public class WatchActivity extends Activity {
                     + ")v.currentTime=" + String.format(Locale.US, "%.1f", tv) + ";")
                     + "return 'ok';})()";
             web.evaluateJavascript(js, null);
+            checkWebPlayer();
         }
         updateStatus(s);
     }

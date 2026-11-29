@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.3)
+## Review against OWASP MASVS v2.1 (TV Play 3.4)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,17 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.4
+
+- **Watch on phone fallbacks.** The built-in player now sends the headers the site's page would (Referer and Origin
+  of the page the cast came from, the WebView's User-Agent, and the WebView's cookies for the stream's own address
+  only). Next comes a browser player: hls.js 1.7.4 (Apache-2.0, shipped unmodified in `assets/player`, never
+  downloaded at run time) in a WebView with the same hardening as the YouTube view, loaded with the site's page as
+  its base address so the stream sees the site's Origin. It can't navigate anywhere, the stream address is
+  JSON-quoted into the page, and `</script` in the library is escaped. Last, "Use the site's player" opens the
+  source page in TV Play's browser (ad blocker, Safe Browsing) with sound allowed. None of this sends anything to
+  the TV.
 
 ### Changed in 3.3
 

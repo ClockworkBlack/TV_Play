@@ -94,7 +94,8 @@ public class WatchTest {
         VideoView v = a.video;
         assertNotNull(v);
         ShadowVideoView sv = shadowOf(v);
-        assertEquals("same video as the TV", "https://cdn.x/live/master.m3u8", sv.getVideoURIString());
+        assertEquals("same video as the TV", "https://cdn.x/live/master.m3u8", a.showing);
+        assertEquals("built-in player first", 1, a.player);
         assertTrue("starts muted", a.muted);
         assertTrue(text(a, "watch:status").contains("Test TV") && text(a, "watch:status").contains("muted"));
         sv.getOnPreparedListener().onPrepared(null);
@@ -117,7 +118,8 @@ public class WatchTest {
         s.switchTo("https://cdn.x/other.mp4", CastMedia.MP4);
         ChromecastTest.waitFor(() -> "https://cdn.x/other.mp4".equals(tv.loadedUrl));
         ChromecastTest.waitFor(() -> { ShadowLooper.idleMainLooper(); return "https://cdn.x/other.mp4".equals(a.showing); });
-        assertEquals("https://cdn.x/other.mp4", shadowOf(a.video).getVideoURIString());
+        assertNotNull(a.video);
+        assertEquals(1, a.player);
 
         // Closing the phone view never touches the TV.
         tv.got.clear();
@@ -144,13 +146,85 @@ public class WatchTest {
         c.pause().stop().destroy();
     }
 
-    @Test public void dashStream_explainsInsteadOfFailing() throws Exception {
-        castVideo("https://cdn.x/a.mpd", CastMedia.DASH);
-        assertFalse(WatchActivity.canWatch());
+    @Test public void dashStream_offersTheSitesOwnPlayer() throws Exception {
+        Chromecast.Session s = castVideo("https://cdn.x/a.mpd", CastMedia.DASH);
+        assertFalse("nothing to fall back to without the page", WatchActivity.canWatch());
+        s.pageUrl = "https://streams.example/game/1";
+        assertTrue(WatchActivity.canWatch());
         ActivityController<WatchActivity> c = Robolectric.buildActivity(WatchActivity.class).setup();
-        assertNull(c.get().video);
-        assertTrue(text(c.get(), "watch:status").contains("DASH"));
+        WatchActivity a = c.get();
+        assertNull(a.video);
+        assertTrue(text(a, "watch:status").contains("DASH"));
+        View site = a.getWindow().getDecorView().findViewWithTag("watch:site");
+        assertEquals(View.VISIBLE, site.getVisibility());
+        site.performClick();
+        Intent i = shadowOf(a).getNextStartedActivity();
+        assertEquals(TvBrowserActivity.class.getName(), i.getComponent().getClassName());
+        assertEquals("https://streams.example/game/1", i.getStringExtra(TvBrowserActivity.EXTRA_URL));
+        assertTrue("sound allowed there", i.getBooleanExtra(TvBrowserActivity.EXTRA_WATCH, false));
+        assertTrue(a.isFinishing());
         c.pause().stop().destroy();
+    }
+
+    @Test public void streamTheBuiltInPlayerRefuses_triesTheBrowserPlayer_thenTheSitesPlayer() throws Exception {
+        Chromecast.Session s = castVideo("https://cdn.x/live/master.m3u8", CastMedia.HLS);
+        s.pageUrl = "https://streams.example/game/1";
+
+        // Asked for like the site's page does it.
+        java.util.Map<String, String> hd = WatchActivity.headersFor(app, s.url, s.pageUrl);
+        assertEquals("https://streams.example/game/1", hd.get("Referer"));
+        assertEquals("https://streams.example", hd.get("Origin"));
+        assertTrue(hd.containsKey("User-Agent"));
+
+        ActivityController<WatchActivity> c = Robolectric.buildActivity(WatchActivity.class).setup();
+        WatchActivity a = c.get();
+        assertEquals(1, a.player);
+        assertEquals(View.VISIBLE, a.getWindow().getDecorView().findViewWithTag("watch:site").getVisibility());
+
+        // The built-in player fails → the browser player, running as part of the site's page.
+        shadowOf(a.video).getOnErrorListener().onError(null, 1, -1004);
+        assertEquals(2, a.player);
+        assertNull(a.video);
+        assertNotNull(a.web);
+        org.robolectric.shadows.ShadowWebView.LoadDataWithBaseURL ld = shadowOf(a.web).getLastLoadDataWithBaseURL();
+        assertEquals("https://streams.example/game/1", ld.baseUrl);
+        assertTrue(ld.data.contains("\"https:\\/\\/cdn.x\\/live\\/master.m3u8\""));
+        assertTrue("hls.js inside", ld.data.contains("Hls.isSupported"));
+        assertTrue("starts muted", ld.data.contains("muted"));
+
+        // The browser player can't either → the site's own player is offered, and it isn't retried in a loop.
+        a.webPlayerReport("\"networkError|0|0\"");
+        assertEquals(0, a.player);
+        assertNull(a.web);
+        assertTrue(text(a, "watch:status").contains("site's player"));
+        a.follow();
+        assertNull("no retry loop", a.web);
+        assertNull(a.video);
+        // Sync tries again from the start.
+        a.getWindow().getDecorView().findViewWithTag("watch:sync").performClick();
+        assertEquals(1, a.player);
+        assertTrue("TV untouched", Chromecast.active());
+        c.pause().stop().destroy();
+    }
+
+    @Test public void builtInPlayerThatNeverAnswers_timesOutToTheBrowserPlayer() throws Exception {
+        castVideo("https://cdn.x/live/master.m3u8", CastMedia.HLS);
+        ActivityController<WatchActivity> c = Robolectric.buildActivity(WatchActivity.class).setup();
+        WatchActivity a = c.get();
+        assertEquals(1, a.player);
+        ShadowLooper.idleMainLooper(WatchActivity.NATIVE_TIMEOUT_MS + 500, TimeUnit.MILLISECONDS);
+        assertEquals(2, a.player);
+        assertNotNull(a.web);
+        assertTrue("no site page known: its own address as the base",
+                shadowOf(a.web).getLastLoadDataWithBaseURL().baseUrl.startsWith("https://cdn.x/"));
+        c.pause().stop().destroy();
+    }
+
+    @Test public void playerPage_isSafe() {
+        String html = WatchActivity.playerHtml("var x='</script><b>';", "https://cdn.x/a\"b.m3u8", true, 30);
+        assertFalse("script can't be closed early", html.contains("x='</script>"));
+        assertTrue(html.contains("\"https:\\/\\/cdn.x\\/a\\\"b.m3u8\""));
+        assertFalse(WatchActivity.playerHtml("HLSJS", "https://cdn.x/a.mp4", false, 0).contains("HLSJS"));
     }
 
     @Test public void buttons_inTheRemoteAndMainScreenOpenIt() throws Exception {

@@ -59,6 +59,8 @@ public class TvBrowserActivity extends Activity {
     static final String EXTRA_YOUTUBE = "com.tvplay.fold.YOUTUBE";
     /** Reopened from the remote to see the page a cast came from: the phone's copy stays quiet, the TV is untouched. */
     static final String EXTRA_SOURCE = "com.tvplay.fold.SOURCE";
+    /** With EXTRA_SOURCE, from "Watch on phone": play the site's own player here, sound allowed. */
+    static final String EXTRA_WATCH = "com.tvplay.fold.WATCH";
     static final String YOUTUBE_HOME = "https://m.youtube.com/";
 
     /** Told when the browser was sent to the TV but Android put it on the phone. */
@@ -430,7 +432,7 @@ public class TvBrowserActivity extends Activity {
         String url = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_URL);
         if (saved != null) web.restoreState(saved);
         else if (url != null) load(url);
-        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SOURCE, false)) quietForCast();
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(getIntent().getBooleanExtra(EXTRA_WATCH, false));
         TvPlayService.start(this);
     }
 
@@ -441,14 +443,24 @@ public class TvBrowserActivity extends Activity {
         String url = intent.getStringExtra(EXTRA_URL);
         // Don't restart a page that's already open (e.g. tapping Chromecast again while it plays).
         if (url != null && web != null && !url.equals(web.getUrl())) load(url);
-        if (intent.getBooleanExtra(EXTRA_SOURCE, false)) quietForCast();
+        if (intent.getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(intent.getBooleanExtra(EXTRA_WATCH, false));
     }
 
     /** Back on the page a cast came from: keep the phone's copy of its video muted (YouTube: paused) while the TV plays. */
-    void quietForCast() {
+    void quietForCast(boolean watch) {
         Chromecast.Session s = Chromecast.session();
         if (s == null || s.isClosed()) return;
         castMode = true;
+        if (watch) {
+            // Watching here on purpose: the phone's copy may play (with sound if you turn it up).
+            pageCasting = false;
+            ytCasting = false;
+            h.removeCallbacks(quietPhone);
+            h.removeCallbacks(pausePhone);
+            show("Press ▶ on the page's video to watch it here. The TV keeps playing its own copy.", 4500);
+            updateCastBar();
+            return;
+        }
         if (s.youtube()) {
             ytCasting = true;
             h.removeCallbacks(pausePhone);

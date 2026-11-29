@@ -46,6 +46,13 @@ The list is redistributed unmodified, as a separate data file alongside TV Play,
 GPL-3.0 requires. The GPL-3.0 covers the list as HaGeZi publishes it; HaGeZi notes that some of its inputs
 have their own terms.
 
+## hls.js — `assets/player/hls.light.min.js`
+
+- Project: https://github.com/video-dev/hls.js (version 1.7.4, light build, from npm, unmodified)
+- Copyright (c) 2017 Dailymotion and contributors; parts (c) 2013-2015 Brightcove
+- License: Apache License 2.0. Notice and full text: [`assets/licenses/hls.js-LICENSE.txt`](assets/licenses/hls.js-LICENSE.txt)
+- Used by **Watch on phone** to play HLS streams in a browser player when the phone's built-in player can't.
+
 ## YouTube on the TV
 
 TV Play's own code talks to YouTube's TV-remote ("Lounge") service. No code was copied; the protocol steps follow

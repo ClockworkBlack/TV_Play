@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.8)
+## Review against OWASP MASVS v2.1 (TV Play 3.9)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,15 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.9
+
+- **Background server tests** (`ServerJobs`): the test's hidden page is owned by the app, not a screen, and keeps
+  working while you're elsewhere; the existing foreground-service notification keeps TV Play running for it and
+  shows its progress and result (no new permission). It's unloaded when the test ends or you stop it.
+- The hidden page now lets video playlists load (blocking them broke sites' players) and refuses only the pieces of
+  video and audio and whole video files (404), so it still makes no sound and uses almost no data.
+- The log records what the TV answered when it refuses a video (message type and error code).
 
 ### Changed in 3.8
 

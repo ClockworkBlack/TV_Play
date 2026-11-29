@@ -398,6 +398,7 @@ public class TvBrowserActivity extends Activity {
         srvBtn.setPadding(Math.round(px(12)), Math.round(px(14)), Math.round(px(12)), Math.round(px(14)));
         srvBtn.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
         srvBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { serverMenu(TvBrowserActivity.this); } });
+        srvBtn.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { testServers(TvBrowserActivity.this); return true; } });
         srvBtn.setVisibility(View.GONE);
         LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         sbp.leftMargin = Math.round(px(10));
@@ -1018,7 +1019,10 @@ public class TvBrowserActivity extends Activity {
         final String saved = pageUrl == null ? null : Prefs.channelServer(this, pageUrl);
         final List<String> items = new ArrayList<>();
         for (String s : servers) items.add((s.equals(currentServer) ? "●  " : "○  ") + s + (s.equals(saved) ? "  · channel's server" : ""));
-        items.add("⚡  Test which server is best now");
+        final ServerJobs jobs = ServerJobs.get(this);
+        final boolean mine = jobs.url != null && pageUrl != null && BrowserActivity.samePage(jobs.url, pageUrl);
+        items.add(mine && jobs.running ? "⚡  Testing… (" + jobs.step + ") · tap to see"
+                : mine && jobs.results != null ? "⚡  Test results · tap to see (hold 🛰 to test again)" : "⚡  Test which server is best now");
         if (isChannel && currentServer != null) items.add("📌  Always start this channel on " + currentServer);
         if (isChannel && saved != null) items.add("✕  Forget the channel's server (" + saved + ")");
         Ui.show(Ui.dialog(host).setTitle("Servers")
@@ -1026,7 +1030,10 @@ public class TvBrowserActivity extends Activity {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         int n = servers.size();
                         if (w < n) { chooseServer(servers.get(w), true); return; }
-                        if (w == n) { testServers(host); return; }
+                        if (w == n) {
+                            if (mine && (jobs.running || jobs.results != null)) jobs.showResults(host); else testServers(host);
+                            return;
+                        }
                         String it = items.get(w);
                         if (it.startsWith("📌")) { Prefs.setChannelServer(TvBrowserActivity.this, pageUrl, currentServer); Ui.toast(host, "This channel will start on " + currentServer + "."); }
                         else { Prefs.setChannelServer(TvBrowserActivity.this, pageUrl, null); Ui.toast(host, "The channel starts on the page's own server again."); }
@@ -1067,49 +1074,17 @@ public class TvBrowserActivity extends Activity {
     };
 
     /**
-     * Tries each server in turn (muted; the TV keeps playing what it plays) and measures its video in the background
-     * while the next one loads. Then lists them best first, with "Use" on each.
+     * Tests this page's servers in the background (on a copy of the page you don't see): this page, the TV and you
+     * carry on. TV Play's notification shows the progress and the result; "Use" then switches this page (the TV follows).
      */
     void testServers(final android.app.Activity host) {
-        if (serverList.size() < 2 || testing) return;
-        testing = true;
-        testResults.clear();
-        final String original = currentServer;
-        final TextView progress = Ui.text(host, "Starting…", 15, Ui.TEXT, false);
-        progress.setPadding(Ui.dp(host, 22), Ui.dp(host, 12), Ui.dp(host, 22), 0);
-        progress.setTag("srv:progress");
-        testDialog = Ui.show(Ui.dialog(host).setTitle("Testing servers")
-                .setView(progress)
-                .setNegativeButton("Stop", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { endTest(host, original, null, null); } }));
-        serverTest = Servers.test(pageDriver, new ArrayList<>(serverList), new Servers.Progress() {
-            @Override public void step(String label, int i, int count) {
-                currentServer = label;
-                progress.setText("Testing " + label + " (" + (i + 1) + " of " + count + ")…\n\n"
-                        + "Each server gets up to " + Servers.WAIT_MS / 1000 + " s to start. The page switches servers, muted; "
-                        + "the TV keeps playing.");
-            }
-            @Override public void done(java.util.Map<String, StreamProbe.Result> res, List<String> ranked) {
-                testResults.putAll(res);
-                endTest(host, original, res, ranked);
-            }
-        });
-    }
-
-    private void endTest(final android.app.Activity host, String original, java.util.Map<String, StreamProbe.Result> res, final List<String> ranked) {
-        if (!testing) return;
-        testing = false;
-        if (serverTest != null) serverTest.stop();
-        if (testDialog != null) testDialog.dismiss();
-        // Back to the server the page was on (the TV never left it).
-        if (original != null) { currentServer = original; Servers.select(pageDriver, server(original)); }
-        if (res == null || host.isFinishing()) return;
-        final String best = Servers.best(res, ranked);
-        android.app.AlertDialog.Builder b = Ui.dialog(host).setTitle(Servers.title(res, ranked))
-                .setItems(Servers.lines(res, ranked), new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { if (testResults.get(ranked.get(w)).ok) chooseServer(ranked.get(w), true); } })
-                .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(host); } })
-                .setNegativeButton("Close", null);
-        if (best != null) b.setPositiveButton("Use " + best, new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { chooseServer(best, true); } });
-        Ui.show(b);
+        if (pageUrl == null) return;
+        Chromecast.Session s = pageCast();
+        String name = "This stream";
+        List<String[]> pages = Prefs.pages(this);
+        for (int i = 0; i < pages.size(); i++) if (BrowserActivity.samePage(pages.get(i)[1], pageUrl)) name = "CH " + (i + 1);
+        ServerJobs.get(this).start(this, pageUrl, name, s == null ? null : s.device);
+        show("Testing servers in the background. Carry on; the notification (and 🛰) shows the result.", 4500);
     }
 
     /** The stream-looking links on this page → tick the ones to add as channels. */

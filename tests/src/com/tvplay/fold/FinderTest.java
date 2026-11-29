@@ -48,11 +48,13 @@ public class FinderTest {
         app = RuntimeEnvironment.getApplication();
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
+        ServerJobs.reset();
         TvLog.init(app);
         TvLog.clear();
     }
 
     @After public void tearDown() {
+        ServerJobs.reset();
         Chromecast.stop();
         Chromecast.testSockets = null;
         StreamProbe.testAllowHttp = false;
@@ -128,10 +130,68 @@ public class FinderTest {
         rc.pause().stop().destroy();
     }
 
-    @Test public void segments_andAds_neverPlayInTheHiddenPage() {
+    static android.webkit.WebResourceRequest req(final String url) {
+        return new android.webkit.WebResourceRequest() {
+            @Override public Uri getUrl() { return Uri.parse(url); }
+            @Override public boolean isForMainFrame() { return false; }
+            @Override public boolean isRedirect() { return false; }
+            @Override public boolean hasGesture() { return false; }
+            @Override public String getMethod() { return "GET"; }
+            @Override public java.util.Map<String, String> getRequestHeaders() {
+                java.util.Map<String, String> m = new java.util.HashMap<>();
+                m.put("Referer", "https://player.example/embed/9");
+                return m;
+            }
+        };
+    }
+
+    @Test public void hiddenPage_letsPlaylistsThrough_soServerButtonsKeepWorking_butNeverPlays() {
         assertTrue(StreamFinder.isSegment(Uri.parse("https://cdn.example/a/seg12.ts?x=1")));
         assertTrue(StreamFinder.isSegment(Uri.parse("https://cdn.example/a/chunk.m4s")));
         assertFalse(StreamFinder.isSegment(Uri.parse("https://cdn.example/a/index.m3u8")));
+
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        StreamFinder f = rc.get().finder;
+        f.listServers("https://streams.example/game", new StreamFinder.ServersListener() {
+            @Override public void servers(List<Servers.Server> s) {}
+        });
+        android.webkit.WebViewClient c = f.web.getWebViewClient();
+        // The playlist loads (blocking it killed the page's player, and then its server buttons did nothing) …
+        assertNull(c.shouldInterceptRequest(f.web, req("https://cdn.example/live/index.m3u8")));
+        assertEquals("https://cdn.example/live/index.m3u8", f.lastStream);
+        assertEquals("the player's own request headers are kept for the tester", "https://player.example/embed/9", f.lastStreamHeaders.get("Referer"));
+        // … but the pieces of video and whole video files never do: silent, almost no data.
+        assertEquals(404, c.shouldInterceptRequest(f.web, req("https://cdn.example/live/seg1.ts")).getStatusCode());
+        assertEquals(404, c.shouldInterceptRequest(f.web, req("https://cdn.example/movie.mp4")).getStatusCode());
+        assertNull(c.shouldInterceptRequest(f.web, req("https://streams.example/app.js")));
+        rc.pause().stop().destroy();
+    }
+
+    @Test public void directChannel_tvCantPlayTheStream_triesTheNextServerByItself() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Prefs.addChannel(app, "Game", "https://streams.example/game");
+        Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        r.getWindow().getDecorView().findViewWithTag("ch:1").performClick();
+        StreamFinder f = r.finder;
+        f.serversFound(srv("Server 1", "Server 2"));
+        f.sawMedia(new CastMedia.Found("https://cdn.example/a.m3u8", CastMedia.HLS));
+        ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+        ServerTest.until(() -> tv.got.stream().anyMatch(j -> "LOAD".equals(j.optString("type"))));
+        tv.next("LOAD");
+        // The TV says it can't play it (as in the log).
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":9,\"detailedErrorCode\":104}");
+        ServerTest.until(() -> f.busy());
+        assertTrue(TvLog.text(), TvLog.text().contains("the TV answered LOAD_FAILED code=104"));
+        assertTrue(TvLog.text().contains("the TV couldn't play the default server"));
+        TextView status = (TextView) r.getWindow().getDecorView().findViewWithTag("ch:status");
+        assertEquals(View.VISIBLE, status.getVisibility());
+        // The next server is opened by itself.
+        f.serversFound(srv("Server 1", "Server 2"));
+        assertTrue(shadowOf(f.web).getLastEvaluatedJavascript().contains("\"Server 1\""));
+        rc.pause().stop().destroy();
     }
 
     @Test public void channelOptions_pickTheStartServerFromTheServersFound() {
@@ -153,7 +213,7 @@ public class FinderTest {
         rc.pause().stop().destroy();
     }
 
-    @Test public void channelOptions_testServersOutOfSight_makeBestTheChannels() throws Exception {
+    @Test public void backgroundTest_keepsGoingWhenYouLeave_resultInNotificationAndMenu() throws Exception {
         HttpServer cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         cdn.createContext("/", ex -> {
             byte[] body = ex.getRequestURI().getPath().endsWith(".m3u8")
@@ -170,26 +230,44 @@ public class FinderTest {
             Prefs.addChannel(app, "Game", "https://streams.example/game");
             ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
             BrowserActivity r = rc.get();
+            android.app.Dialog before = ShadowDialog.getLatestDialog();
             r.testChannelServers("https://streams.example/game", null);
-            StreamFinder f = r.finder;
+            assertSame("no pop-up to sit through", before, ShadowDialog.getLatestDialog());
+            final ServerJobs jobs = ServerJobs.get(app);
+            StreamFinder f = jobs.finder;
+            assertSame("its page borrows this screen's hidden space", jobs.box.getParent(), ((View) f.web.getParent()).getParent());
             f.serversFound(srv("Server 1", "Server 2"));
-            ShadowLooper.idleMainLooper(StreamFinder.SERVER_LOOKS[StreamFinder.SERVER_LOOKS.length - 1] + 600, TimeUnit.MILLISECONDS);
-            assertNotNull("testing", f.currentTest);
-            // Server 1 → a bad stream; Server 2 → a good one.
-            ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 100, TimeUnit.MILLISECONDS);
-            f.lastStream = base + "/bad/x.m3u8";
+            f.lastStream = base + "/bad/x.m3u8"; // Server 1 (in use) is the bad one
             f.lastStreamAt = android.os.SystemClock.uptimeMillis();
-            ShadowLooper.idleMainLooper(Servers.POLL_MS + 50, TimeUnit.MILLISECONDS); // picked up; on to Server 2
+            ShadowLooper.idleMainLooper(1600, TimeUnit.MILLISECONDS);
+            assertNotNull(f.currentTest);
+
+            // You leave the screen (Home, another app, another menu): the test carries on off-screen.
+            rc.pause().stop();
+            assertNull("off-screen now", jobs.box.getParent());
+            assertTrue(jobs.running);
+            assertNotNull("its page is still loaded", f.web);
+            ShadowLooper.idleMainLooper(Servers.INITIAL_WAIT_MS + 300, TimeUnit.MILLISECONDS);
             ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 300, TimeUnit.MILLISECONDS);
             f.lastStream = base + "/good/master.m3u8";
             f.lastStreamAt = android.os.SystemClock.uptimeMillis();
-            ServerTest.until(() -> !f.busy());
+            ServerTest.until(() -> !jobs.running);
+            assertTrue(jobs.status(), jobs.status().contains("CH 1: Best for the TV now: Server 2"));
+            assertTrue("the notification keeps TV Play running for it", ServerJobs.hasNews());
+            assertTrue(TvLog.text().contains("tester: Server 1:"));
+
+            // Back in the menu (or from the notification): the result is there; Use makes it the channel's server.
+            rc.start().resume();
+            TextView line = (TextView) r.getWindow().getDecorView().findViewWithTag("job:status");
+            assertEquals(View.VISIBLE, line.getVisibility());
+            assertTrue(line.getText().toString().contains("Server 2"));
+            r.onNewIntent(new Intent(app, BrowserActivity.class).putExtra(BrowserActivity.EXTRA_TEST_RESULTS, true));
             AlertDialog res = (AlertDialog) ShadowDialog.getLatestDialog();
-            assertEquals("Best for the TV now: Server 2", shadowOf(res).getTitle().toString());
+            assertTrue(shadowOf(res).getTitle().toString().contains("Best for the TV now: Server 2"));
             res.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             ShadowLooper.idleMainLooper();
             assertEquals("Server 2", Prefs.channelServer(app, "https://streams.example/game"));
-            assertTrue(TvLog.text().contains("tester: Server 1:"));
+            assertFalse("seen: nothing left to tell", ServerJobs.hasNews());
             rc.pause().stop().destroy();
         } finally {
             cdn.stop(0);
@@ -300,7 +378,10 @@ public class FinderTest {
         assertNull("nothing cast", Chromecast.session());
 
         r.getWindow().getDecorView().findViewWithTag("ch:test:1").performClick();
-        assertEquals(3, r.finder.mode); // testing out of sight
+        assertTrue("testing in the background", ServerJobs.get(app).running);
+        assertEquals(3, ServerJobs.get(app).finder.mode);
+        assertEquals("⚡ Testing…", ((TextView) r.getWindow().getDecorView().findViewWithTag("ch:test:1")).getText().toString());
+        assertEquals(View.VISIBLE, r.getWindow().getDecorView().findViewWithTag("job:status").getVisibility());
         assertNull(Chromecast.session());
         rc.pause().stop().destroy();
     }

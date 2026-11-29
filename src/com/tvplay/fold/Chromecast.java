@@ -612,6 +612,8 @@ final class Chromecast {
             if ("RECEIVER_STATUS".equals(t)) onReceiver(j.optJSONObject("status"));
             else if ("MEDIA_STATUS".equals(t)) onMedia(j.optJSONArray("status"));
             else if ("LOAD_FAILED".equals(t) || "LOAD_CANCELLED".equals(t) || "INVALID_REQUEST".equals(t)) {
+                TvLog.w("cast", "the TV answered " + t + " code=" + j.optString("detailedErrorCode", "-") + " reason=" + j.optString("reason", "-")
+                        + " for " + TvLog.url(url));
                 fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
             } else if ("LAUNCH_ERROR".equals(t)) {
                 fail("The TV wouldn't start its video player. Make sure Chromecast is on in the TV's settings.");
@@ -717,6 +719,7 @@ final class Chromecast {
             if ("PLAYING".equals(ps) && own()) wanted = "PLAYING";
             if ("IDLE".equals(ps)) {
                 String why = s.optString("idleReason");
+                if ("ERROR".equals(why)) TvLog.w("cast", "the TV's player stopped with an error (idleReason=ERROR) on " + TvLog.url(url));
                 if ("ERROR".equals(why)) fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
                 else if ("FINISHED".equals(why)) state.ended = true;
                 else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && youtube()) {

@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.8.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.8.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.9.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.9.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -73,8 +73,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   **Open its page on the phone**. **🔍 Find channels on a website** reads a site (or searches words such as team
   names) and lists the links that look like games or streams; tick the ones to add. Each channel tile has
   **🛰 Server** and **⚡ Test** buttons that work without playing the channel.
-  Before a video goes to the TV, TV Play checks the server lets a TV in; if it doesn't, the next server is tried by
-  itself, and the one that works becomes the channel's server. While casting, **🛰 Switch server** in the remote
+  Before a video goes to the TV, TV Play checks the server lets a TV in; if it doesn't, or the TV then reports it
+  can't play the stream, the next server is tried by itself, and the one that works becomes the channel's server. While casting, **🛰 Switch server** in the remote
   lists the stream page's servers (found out of sight) to switch or test, even with the page closed.
 - **Servers:** on pages with server buttons ("Server 1", "Mirror 2"…), **🛰** switches server with one tap and the
   TV follows. **⚡ Test which server is best now** tries each server (muted; the TV keeps playing; up to 8 s each,
@@ -82,6 +82,9 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   (📺 plays on the TV) and, if refused, the way the page's player did (⚠ browser only). It ranks them by
   whether they keep up with the stream's quality and how fast they start; **Use** picks one. **📌** makes a channel
   always start on a server, for when the usual one goes down.
+- **Server tests run in the background:** start one (a channel tile's ⚡, the 🛰 list, or hold 🛰 on a page) and carry
+  on: other apps, other menus, the page itself. TV Play's notification shows the progress and the result (tap it for
+  the list; "Stop test" ends it), and so does a yellow line above the channels.
 - **Log:** Tools → **🧾 Log** (also at the bottom of the TV Browser and in the server dialogs) shows what channels,
   servers, the tester and casting did, and any errors, to copy or share when something doesn't work.
 - **Open the page** (Show on TV without a TV screen) opens the website on the phone to search and browse normally;
@@ -132,7 +135,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-102 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+103 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

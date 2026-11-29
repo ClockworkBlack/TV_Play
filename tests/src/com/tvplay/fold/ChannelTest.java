@@ -42,9 +42,11 @@ public class ChannelTest {
         app = RuntimeEnvironment.getApplication();
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
+        ServerJobs.reset();
     }
 
     @After public void tearDown() {
+        ServerJobs.reset();
         Chromecast.stop();
         Chromecast.testSockets = null;
     }

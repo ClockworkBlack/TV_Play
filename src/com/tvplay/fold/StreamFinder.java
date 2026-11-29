@@ -1,7 +1,6 @@
 package com.tvplay.fold;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
@@ -35,8 +34,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * A page you don't see: loads a channel's website behind the channel screen, picks its server, starts its video
  * and catches the video's address, so the TV can switch channel without the website taking over the phone.
  *
- * As soon as a video address is seen, its download is stopped here (the TV fetches it itself), so this hidden copy
- * makes no sound and uses almost no data. It also lists a page's servers, tests them, and lists its links (to find
+ * The video's playlist loads (so the page's player keeps working), but its pieces of video and audio never do, so
+ * this hidden copy makes no sound and uses almost no data. It also lists a page's servers, tests them, and lists its links (to find
  * channels). Ads are blocked, pop-ups never open, and the page can't leave its site on its own.
  */
 final class StreamFinder implements Servers.Page {
@@ -54,7 +53,7 @@ final class StreamFinder implements Servers.Page {
 
     interface LinksListener { void links(List<String[]> titleAndUrl); }
 
-    private final Activity a;
+    private final android.content.Context a;
     private final FrameLayout box;
     private final Handler h = new Handler(Looper.getMainLooper());
     WebView web;
@@ -72,7 +71,7 @@ final class StreamFinder implements Servers.Page {
     private String wantServer;
     private boolean serverApplied, delivered;
 
-    StreamFinder(Activity a, FrameLayout box) {
+    StreamFinder(android.content.Context a, FrameLayout box) {
         this.a = a;
         this.box = box;
     }
@@ -119,9 +118,14 @@ final class StreamFinder implements Servers.Page {
     void testServers(String url, final Servers.Progress l) {
         start(url, 3);
         final int g = generation;
+        final long began = SystemClock.uptimeMillis();
         h.postDelayed(new Runnable() {
             @Override public void run() {
-                if (g != generation || mode != 3) return;
+                if (g != generation || mode != 3 || currentTest != null) return;
+                long waited = SystemClock.uptimeMillis() - began;
+                // Start as soon as the servers are there and the page's own video has shown up (or clearly won't).
+                boolean ready = servers.size() >= 2 && (lastStream != null || waited >= TEST_START_MAX_MS);
+                if (!ready && waited < SERVER_LOOKS[SERVER_LOOKS.length - 1] + 500) { h.postDelayed(this, 300); return; }
                 if (servers.size() < 2) {
                     stop();
                     l.done(new java.util.LinkedHashMap<String, StreamProbe.Result>(), new ArrayList<String>());
@@ -132,8 +136,11 @@ final class StreamFinder implements Servers.Page {
                     @Override public void done(java.util.Map<String, StreamProbe.Result> r, List<String> ranked) { stop(); l.done(r, ranked); }
                 });
             }
-        }, SERVER_LOOKS[SERVER_LOOKS.length - 1] + 500);
+        }, 1500);
     }
+
+    /** How long a test waits for the page's own video before starting anyway. */
+    static final long TEST_START_MAX_MS = 5000;
 
     Servers.Test currentTest;
 
@@ -251,10 +258,14 @@ final class StreamFinder implements Servers.Page {
                     lastStream = f.url;
                     lastStreamAt = SystemClock.uptimeMillis();
                     h.post(new Runnable() { @Override public void run() { if (g == generation) sawMedia(f); } });
-                    // The TV (or the tester) fetches it itself: stop it here, so the hidden page stays silent.
-                    return empty();
+                    // Playlists go through: blocking them kills the page's player, and then its server buttons do
+                    // nothing. A whole video file is the sound itself, so that's stopped here.
+                    if (CastMedia.MP4.equals(f.type) || CastMedia.WEBM.equals(f.type)) return gone();
+                    return null;
                 }
-                if (isSegment(u)) return empty();
+                // The pieces of video and audio never load, so the hidden page stays silent and uses almost no
+                // data, while its player stays alive (it just keeps retrying) and can switch servers.
+                if (isSegment(u)) return gone();
                 return null;
             }
             @Override public void onPageFinished(WebView v, String url) {
@@ -278,6 +289,11 @@ final class StreamFinder implements Servers.Page {
     static boolean isSegment(Uri u) {
         String p = u.getPath() == null ? "" : u.getPath().toLowerCase(java.util.Locale.ROOT);
         return p.endsWith(".ts") || p.endsWith(".m4s") || p.endsWith(".aac") || p.endsWith(".m4a") || p.endsWith(".cmfv") || p.endsWith(".cmfa");
+    }
+
+    /** "Not found": players treat it as a piece that failed to load and retry, instead of breaking on empty data. */
+    private static WebResourceResponse gone() {
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
     }
 
     private static WebResourceResponse empty() {

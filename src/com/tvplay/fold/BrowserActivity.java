@@ -38,7 +38,41 @@ public class BrowserActivity extends Activity {
     private EditText address;
     private TextView nowOn;
     private LinearLayout remoteBox, pagesBox;
-    private TextView toPage, targetRow, chStatus;
+    static final String EXTRA_PLAY_URL = "com.tvplay.fold.PLAY_URL", EXTRA_PLAY_SERVER = "com.tvplay.fold.PLAY_SERVER";
+    static final String EXTRA_TEST_RESULTS = "com.tvplay.fold.TEST_RESULTS";
+    private TextView toPage, targetRow, chStatus, jobStatus;
+    private final Runnable jobChanged = new Runnable() { @Override public void run() { updateJob(); renderPages(); } };
+
+    private void updateJob() {
+        if (jobStatus == null) return;
+        String s = ServerJobs.get(this).status();
+        jobStatus.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        if (s != null) jobStatus.setText(s);
+    }
+
+    /** From the notification: show a finished test, or play a channel on a server picked elsewhere. */
+    private void handleExtras(Intent i) {
+        if (i == null) return;
+        if (i.getBooleanExtra(EXTRA_TEST_RESULTS, false)) {
+            i.removeExtra(EXTRA_TEST_RESULTS);
+            ServerJobs.get(this).showResults(this);
+        }
+        String play = i.getStringExtra(EXTRA_PLAY_URL);
+        if (play != null) {
+            String server = i.getStringExtra(EXTRA_PLAY_SERVER);
+            i.removeExtra(EXTRA_PLAY_URL);
+            Chromecast.Session s = Chromecast.session();
+            Chromecast.Device tv = s != null && !s.isClosed() ? s.device : Prefs.channelTv(this);
+            if (tv != null) directPlay(play, tv, server);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleExtras(intent);
+    }
     private FrameLayout finderBox;
     StreamFinder finder;
 
@@ -221,6 +255,16 @@ public class BrowserActivity extends Activity {
             }
         });
         box.addView(chStatus, Ui.matchWrap(this, 0));
+        jobStatus = Ui.text(this, "", 14, Ui.TEXT, true);
+        jobStatus.setTag("job:status");
+        jobStatus.setBackground(Ui.round(this, 0xFF2A2410, 14, Ui.YELLOW, 1.5f));
+        jobStatus.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        jobStatus.setVisibility(View.GONE);
+        jobStatus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { ServerJobs.get(BrowserActivity.this).showResults(BrowserActivity.this); }
+        });
+        LinearLayout.LayoutParams jp = Ui.matchWrap(this, 8);
+        box.addView(jobStatus, jp);
         pagesBox = Ui.vbox(this);
         pagesBox.setTag("ch:box");
         box.addView(pagesBox);
@@ -327,6 +371,7 @@ public class BrowserActivity extends Activity {
         rootFrame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         finder = new StreamFinder(this, finderBox);
         setContentView(rootFrame);
+        handleExtras(getIntent());
     }
 
     @Override
@@ -342,6 +387,10 @@ public class BrowserActivity extends Activity {
         GoogleHome.hintIfCasting(this); // once, if a cast started where the tip couldn't show
         updateNav();
         updateTarget();
+        ServerJobs jobs = ServerJobs.get(this);
+        jobs.attach(finderBox); // a background test's page gets this screen's hidden space while it shows
+        jobs.listeners.add(jobChanged);
+        updateJob();
         updateCast();
         renderPages();
         h.removeCallbacks(poll);
@@ -351,6 +400,9 @@ public class BrowserActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        ServerJobs jobs = ServerJobs.get(this);
+        jobs.listeners.remove(jobChanged);
+        jobs.detach(); // a running test carries on off-screen
         Chromecast.removeListener(castListener);
         h.removeCallbacks(poll);
     }
@@ -1218,7 +1270,7 @@ public class BrowserActivity extends Activity {
             srvB.setTag("ch:srv:" + number);
             srvB.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 2));
             srvB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { chooseChannelServer(p[1]); } });
-            TextView testB = Ui.text(this, "⚡ Test", 13, Ui.BLUE_HI, true);
+            TextView testB = Ui.text(this, ServerJobs.get(this).testing(p[1]) ? "⚡ Testing…" : "⚡ Test", 13, Ui.BLUE_HI, true);
             testB.setTag("ch:test:" + number);
             testB.setPadding(0, Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 2));
             testB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testChannelServers(p[1], null); } });
@@ -1376,7 +1428,7 @@ public class BrowserActivity extends Activity {
                         h.post(new Runnable() {
                             @Override public void run() {
                                 if (gen != directGen || isFinishing()) return;
-                                if (refused == null) { sendToTv(f, url, tv, ch, srv, tried); return; }
+                                if (refused == null) { sendToTv(f, url, tv, ch, srv, tried, servers); return; }
                                 // This server won't let the TV in: try the next one by itself.
                                 tried.add(srv == null ? "(page default)" : srv);
                                 TvLog.w("channel", (srv == null ? "default server" : srv) + " refuses the TV (" + refused + ")");
@@ -1405,7 +1457,8 @@ public class BrowserActivity extends Activity {
     private long directGen;
 
     /** Sends the found video to the TV (switching the cast that's on, if it's on that TV). */
-    private void sendToTv(CastMedia.Found f, String url, Chromecast.Device tv, String[] ch, String srv, java.util.Set<String> tried) {
+    private void sendToTv(final CastMedia.Found f, final String url, final Chromecast.Device tv, final String[] ch, final String srv,
+                          final java.util.Set<String> tried, final List<Servers.Server> servers) {
                 Chromecast.Session s = Chromecast.session();
                 if (s != null && !s.isClosed() && !s.youtube() && s.device.host.equals(tv.host) && s.state.error == null) {
                     s.switchTo(f.url, f.type);
@@ -1427,6 +1480,44 @@ public class BrowserActivity extends Activity {
                 }
                 updateCast();
                 renderPages();
+        watchTv(s, url, tv, ch, srv, tried, servers);
+    }
+
+    static final long TV_WATCH_MS = 20000;
+
+    /**
+     * After a channel's video went to the TV: if the TV says it can't play it (some streams the TV's player just
+     * can't), the next server is tried by itself. Stops watching once the TV plays, or after 20 seconds.
+     */
+    private void watchTv(final Chromecast.Session s, final String url, final Chromecast.Device tv, final String[] ch, final String srv,
+                         final java.util.Set<String> tried, final List<Servers.Server> servers) {
+        final long gen = ++directGen;
+        final String sent = s.url;
+        final Chromecast.Listener[] l = new Chromecast.Listener[1];
+        final Runnable end = new Runnable() { @Override public void run() { Chromecast.removeListener(l[0]); } };
+        l[0] = new Chromecast.Listener() {
+            @Override public void changed(Chromecast.State st) {
+                if (st != s.state) return;
+                if (gen != directGen || isFinishing() || !sent.equals(s.url)) { h.removeCallbacks(end); end.run(); return; }
+                if (st.error == null && "PLAYING".equals(st.playerState)) { h.removeCallbacks(end); end.run(); return; }
+                if (st.error == null) return;
+                h.removeCallbacks(end);
+                end.run();
+                String was = srv == null ? "(page default)" : srv;
+                tried.add(was);
+                TvLog.w("channel", ch[0] + ": the TV couldn't play " + (srv == null ? "the default server" : srv) + "; looking for another");
+                for (Servers.Server next : servers) {
+                    if (tried.contains(next.label)) continue;
+                    showChStatus("📺  " + ch[0] + " · " + ch[1] + "\nThe TV couldn't play " + (srv == null ? "that server" : srv) + "; trying " + next.label + "…");
+                    directPlay(url, tv, next.label, tried);
+                    return;
+                }
+                channelFailed(url, tv, ch, servers.isEmpty() ? "The TV couldn't play this channel's video."
+                        : "The TV couldn't play any of this channel's servers.");
+            }
+        };
+        Chromecast.addListener(l[0]);
+        h.postDelayed(end, TV_WATCH_MS);
     }
 
     private void channelFailed(final String url, final Chromecast.Device tv, String[] ch, String why) {
@@ -1496,54 +1587,16 @@ public class BrowserActivity extends Activity {
         });
     }
 
-    /** Tests a channel's servers out of sight; the best can become the channel's server, or play now. */
+    /**
+     * Tests a channel's servers in the background: you can leave this screen or use other apps meanwhile. The yellow
+     * line here and TV Play's notification show the progress and the result; tap either to see the list.
+     */
     void testChannelServers(final String url, final Chromecast.Device playOn) {
-        final android.app.AlertDialog wait = busy("Testing servers", "Opening the page out of sight…");
-        finder.testServers(url, new Servers.Progress() {
-            @Override public void step(String label, int i, int count) {
-                busyText(wait, "Testing " + label + " (" + (i + 1) + " of " + count + ")…\n\nUp to " + Servers.WAIT_MS / 1000
-                        + " s each. Nothing changes on the TV.");
-            }
-            @Override public void done(final java.util.Map<String, StreamProbe.Result> res, final List<String> ranked) {
-                if (wait != null) wait.dismiss();
-                if (isFinishing()) return;
-                if (ranked.isEmpty()) {
-                    Ui.show(Ui.dialog(BrowserActivity.this).setTitle("No servers to test")
-                            .setMessage("This page didn't show two or more server buttons TV Play can see.")
-                            .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() {
-                                @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(BrowserActivity.this); }
-                            })
-                            .setNegativeButton("Close", null));
-                    return;
-                }
-                final String best = Servers.best(res, ranked);
-                final Chromecast.Device tv = playOn != null ? playOn : Prefs.channelTv(BrowserActivity.this);
-                android.app.AlertDialog.Builder b = Ui.dialog(BrowserActivity.this)
-                        .setTitle(Servers.title(res, ranked))
-                        .setItems(Servers.lines(res, ranked), new android.content.DialogInterface.OnClickListener() {
-                            @Override public void onClick(android.content.DialogInterface d, int w) {
-                                if (!res.get(ranked.get(w)).ok) return;
-                                Prefs.setChannelServer(BrowserActivity.this, url, ranked.get(w));
-                                Ui.toast(BrowserActivity.this, channelOf(url)[0] + " starts on " + ranked.get(w));
-                                renderPages();
-                            }
-                        })
-                        .setNegativeButton("Close", null);
-                if (best != null) {
-                    b.setPositiveButton("Make " + best + " the channel's", new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) {
-                            Prefs.setChannelServer(BrowserActivity.this, url, best);
-                            Ui.toast(BrowserActivity.this, channelOf(url)[0] + " starts on " + best);
-                            renderPages();
-                        }
-                    });
-                    if (tv != null) b.setNeutralButton("Play it now", new android.content.DialogInterface.OnClickListener() {
-                        @Override public void onClick(android.content.DialogInterface d, int w) { directPlay(url, tv, best); }
-                    });
-                }
-                Ui.show(b);
-            }
-        });
+        String[] ch = channelOf(url);
+        ServerJobs.get(this).start(this, url, ch[0].startsWith("CH") ? ch[0] : "This stream", playOn);
+        Ui.toast(this, "Testing in the background. Carry on; the notification shows the result.");
+        updateJob();
+        renderPages();
     }
 
     // ------------------------------------------------------------------ find channels

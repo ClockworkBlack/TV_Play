@@ -50,6 +50,7 @@ public class ServerTest {
         app = RuntimeEnvironment.getApplication();
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
+        ServerJobs.reset();
         StreamProbe.testAllowHttp = true;
         // A fake video server: a master playlist (2 qualities), a live media playlist, 500 KB segments.
         cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -79,6 +80,7 @@ public class ServerTest {
     }
 
     @After public void tearDown() {
+        ServerJobs.reset();
         Chromecast.stop();
         Chromecast.testSockets = null;
         StreamProbe.testAllowHttp = false;
@@ -225,7 +227,7 @@ public class ServerTest {
         srv.performClick();
         AlertDialog m = (AlertDialog) ShadowDialog.getLatestDialog();
         assertTrue(m.getListView().getAdapter().getItem(0).toString().startsWith("●"));
-        assertTrue(m.getListView().getAdapter().getItem(3).toString().contains("Test which server"));
+        assertTrue(m.getListView().getAdapter().getItem(3).toString(), m.getListView().getAdapter().getItem(3).toString().contains("Test which server"));
         shadowOf(m).clickOnItem(1);
         assertTrue(shadowOf(web).getLastEvaluatedJavascript().contains("\"Server 2\""));
         assertEquals("Server 2", p.currentServer);
@@ -259,11 +261,13 @@ public class ServerTest {
         pc[0].pause().stop().destroy();
     }
 
-    @Test public void tester_ranksServers_TvUntouched_thenUseBest() throws Exception {
+    @Test public void tester_runsInTheBackground_ranksServers_TvUntouched_thenUseBest() throws Exception {
         ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
         tv.start();
         @SuppressWarnings("unchecked") ActivityController<TvBrowserActivity>[] pc = new ActivityController[1];
         TvBrowserActivity p = page(pc, "https://streams.example/game", false, false);
+        WebView web = (WebView) SmokeTest.findType(p.getWindow().getDecorView(), WebView.class);
+        web.getWebViewClient().doUpdateVisitedHistory(web, "https://streams.example/game", false);
         p.serversFound(Arrays.asList("Server 1", "Server 2", "Server 3"));
         Chromecast.cast(app, new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null), base + "/s1/master.m3u8", CastMedia.HLS, "");
         tv.next("LOAD");
@@ -271,32 +275,48 @@ public class ServerTest {
         ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
         tv.got.clear();
 
+        // Test from the page: it runs on a hidden copy, in the background. No dialog blocks the page.
+        android.app.Dialog before = ShadowDialog.getLatestDialog();
         p.testServers(p);
-        assertTrue(p.testing);
-        // Server 1's player loads its stream (good) …
+        final ServerJobs jobs = ServerJobs.get(app);
+        assertTrue(jobs.running);
+        assertSame("nothing in the way", before, ShadowDialog.getLatestDialog());
+        assertTrue(jobs.status(), jobs.status().contains("Testing"));
+        StreamFinder f = jobs.finder;
+        assertEquals("https://streams.example/game", shadowOf(f.web).getLastLoadedUrl());
+        // The hidden page shows its servers and is playing Server 1 (the one in use).
+        f.serversFound(FinderTest.srv("Server 1", "Server 2", "Server 3"));
+        f.lastStream = base + "/s1/master.m3u8";
+        f.lastStreamAt = android.os.SystemClock.uptimeMillis();
+        ShadowLooper.idleMainLooper(1600, TimeUnit.MILLISECONDS);
+        assertNotNull("started as soon as the servers and a video were there", f.currentTest);
+        // Server 1 is already playing: its video is used without waiting the full time.
+        ShadowLooper.idleMainLooper(Servers.INITIAL_WAIT_MS + 300, TimeUnit.MILLISECONDS);
+        until(() -> f.currentTest == null || f.currentTest.results.size() >= 1);
+        // Server 2's stream is broken; Server 3 never starts a video.
         ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 200, TimeUnit.MILLISECONDS);
-        p.noteMedia(Uri.parse(base + "/s1/master.m3u8"));
-        until(() -> p.serverTest.results.size() == 1);
-        // … Server 2's stream is broken …
-        ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 200, TimeUnit.MILLISECONDS);
-        p.noteMedia(Uri.parse(base + "/s2/gone.m3u8"));
-        until(() -> p.serverTest.results.size() == 2);
-        // … Server 3 never starts a video.
-        until(() -> !p.testing);
-        assertEquals(3, p.testResults.size());
-        assertTrue(p.testResults.get("Server 1").ok);
-        assertEquals("server said 404", p.testResults.get("Server 2").error);
-        assertEquals("no video started in 10 s", p.testResults.get("Server 3").error);
-        assertTrue("plays on the TV", p.testResults.get("Server 1").tvOk);
+        f.lastStream = base + "/s2/gone.m3u8";
+        f.lastStreamAt = android.os.SystemClock.uptimeMillis();
+        until(() -> !jobs.running);
+        assertTrue(jobs.results.get("Server 1").ok);
+        assertTrue("plays on the TV", jobs.results.get("Server 1").tvOk);
+        assertEquals("server said 404", jobs.results.get("Server 2").error);
+        assertEquals("no video started in 10 s", jobs.results.get("Server 3").error);
         assertTrue(TvLog.text(), TvLog.text().contains("Server 3: no video started in 10 s · loaded:"));
         for (org.json.JSONObject j : tv.got) assertFalse("TV untouched while testing", "LOAD".equals(j.optString("type")));
         assertSame(s, Chromecast.session());
+        assertTrue(jobs.status(), jobs.status().contains("Best for the TV now: Server 1"));
 
+        // The result waits for you: 🛰 shows it; Use switches this page.
+        jobs.showResults(p);
         AlertDialog res = (AlertDialog) ShadowDialog.getLatestDialog();
-        assertEquals("Best for the TV now: Server 1", shadowOf(res).getTitle().toString());
+        assertTrue(shadowOf(res).getTitle().toString(), shadowOf(res).getTitle().toString().contains("Best for the TV now: Server 1"));
         assertTrue(res.getListView().getAdapter().getItem(0).toString().startsWith("⭐  Server 1"));
+        p.currentServer = "Server 3";
         res.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertEquals("Server 1", p.currentServer);
+        assertNull("seen", jobs.status());
         pc[0].pause().stop().destroy();
     }
 }

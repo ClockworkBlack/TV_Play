@@ -23,6 +23,7 @@ public class TvPlayService extends Service {
     static final String ACTION_STOP = "com.tvplay.fold.STOP";
     static final String ACTION_CC_PAUSE = "com.tvplay.fold.CC_PAUSE";
     static final String ACTION_CC_STOP = "com.tvplay.fold.CC_STOP";
+    static final String ACTION_TEST_STOP = "com.tvplay.fold.TEST_STOP";
     private static final String CHANNEL = "tvplay";
     private static final int ID = 7;
     private static volatile boolean running;
@@ -47,7 +48,7 @@ public class TvPlayService extends Service {
         @Override public void run() {
             post();
             if (!Prefs.session(TvPlayService.this).active && TvBrowserActivity.current() == null && !Chromecast.active()
-                    && !Prefs.background(TvPlayService.this)) {
+                    && !ServerJobs.hasNews() && !Prefs.background(TvPlayService.this)) {
                 stopSelf();
                 return;
             }
@@ -57,7 +58,8 @@ public class TvPlayService extends Service {
 
     /** Start (or keep) the background service, if the user hasn't switched it off. */
     static void start(Context c) {
-        if (!Prefs.background(c) && !Chromecast.active()) return; // a cast always gets its controls
+        // A cast always gets its controls, and a background server test needs TV Play kept running.
+        if (!Prefs.background(c) && !Chromecast.active() && !ServerJobs.hasNews()) return;
         try {
             Intent i = new Intent(c, TvPlayService.class);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
@@ -102,7 +104,9 @@ public class TvPlayService extends Service {
                 @Override public void done(int r, String tv) { Ui.toast(app, Chromecast.stopText(r, tv)); }
             });
         }
+        if (intent != null && ACTION_TEST_STOP.equals(intent.getAction())) ServerJobs.get(this).stop();
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            ServerJobs.get(this).stop();
             running = false; // so ending the session below doesn't restart us
             Chromecast.stop();
             Prefs.endSession(this);
@@ -151,7 +155,7 @@ public class TvPlayService extends Service {
         TvBrowserActivity b = TvBrowserActivity.current();
         Chromecast.Session cs = Chromecast.session();
         return s.active + "|" + s.title + "|" + (b == null ? "" : b.titleForRemote()) + "|" + (Displays.findTv(this) != null)
-                + "|" + (cs == null ? "" : cs.state.text() + cs.state.playerState);
+                + "|" + (cs == null ? "" : cs.state.text() + cs.state.playerState) + "|" + ServerJobs.get(this).status();
     }
 
     private PendingIntent activity(int code, Class<?> cls) {
@@ -175,14 +179,29 @@ public class TvPlayService extends Service {
         Notification.Builder pub = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : legacyBuilder();
         pub.setSmallIcon(R.drawable.ic_tile).setContentTitle("TV Play is running").setContentText("Something is playing on the TV");
         nb.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(pub.build());
+        // A background server test: its progress, then its result (tap to see the list).
+        final ServerJobs jobs = ServerJobs.get(this);
+        String job = jobs.status();
+        if (job != null) {
+            nb.setStyle(new Notification.BigTextStyle().bigText(text + "\n" + job));
+            nb.setSubText(jobs.running ? "testing servers" : "test done");
+        }
         nb.setSmallIcon(R.drawable.ic_tile)
                 .setContentTitle("TV Play is running")
-                .setContentText(text)
+                .setContentText(job != null && cs == null ? job : text)
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setContentIntent(activity(1, MainActivity.class));
         if (s.active) {
             nb.addAction(new Notification.Action.Builder(null, "Back to TV", activity(2, RefocusActivity.class)).build());
+        }
+        PendingIntent results = null;
+        if (job != null) {
+            Intent ri = new Intent(this, BrowserActivity.class).putExtra(BrowserActivity.EXTRA_TEST_RESULTS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            results = PendingIntent.getActivity(this, 8, ri, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            if (jobs.running) nb.addAction(new Notification.Action.Builder(null, "Stop test", service(9, ACTION_TEST_STOP)).build());
+            else nb.addAction(new Notification.Action.Builder(null, "⚡ Test results", results).build());
         }
         if (cs != null && cs.state.error == null) {
             nb.addAction(new Notification.Action.Builder(null, "⏹ Stop casting", service(6, ACTION_CC_STOP)).build());
@@ -192,7 +211,7 @@ public class TvPlayService extends Service {
                 nb.addAction(new Notification.Action.Builder(null, "📱 Watch", activity(7, WatchActivity.class)).build());
             }
             if (Build.VERSION.SDK_INT >= 31) nb.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-            nb.setContentIntent(activity(3, BrowserActivity.class));
+            nb.setContentIntent(results != null && !jobs.running ? results : activity(3, BrowserActivity.class));
             return nb.build();
         }
         nb.addAction(new Notification.Action.Builder(null, "Browser remote", activity(3, BrowserActivity.class)).build());
@@ -200,6 +219,7 @@ public class TvPlayService extends Service {
         nb.addAction(new Notification.Action.Builder(null, "Stop",
                 PendingIntent.getService(this, 4, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         if (Build.VERSION.SDK_INT >= 31) nb.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        if (results != null && !jobs.running) nb.setContentIntent(results);
         return nb.build();
     }
 

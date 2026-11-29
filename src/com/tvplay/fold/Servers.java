@@ -47,6 +47,8 @@ final class Servers {
         final String label;
         /** For links: where it goes; null for buttons. */
         final String href;
+        /** The page shows this one as the server in use. */
+        boolean active;
         Server(String label, String href) { this.label = label; this.href = href; }
         @Override public String toString() { return label; }
     }
@@ -61,7 +63,9 @@ final class Servers {
             + "var r=e.getBoundingClientRect();if(r.width<8||r.height<8)continue;var k=t.toLowerCase();if(seen[k])continue;seen[k]=1;"
             + "var a=e.closest?e.closest('a[href]'):null,h='';"
             + "if(a){var hr=a.getAttribute('href')||'';if(hr&&hr.charAt(0)!='#'&&hr.indexOf('javascript:')!=0)h=a.href;}"
-            + "e.setAttribute('data-tvp-srv',t);out.push({t:t,h:h});}return JSON.stringify(out);})()";
+            + "var c=((e.className||'')+' '+((e.parentElement&&e.parentElement.className)||'')).toString().toLowerCase();"
+            + "var on=/(^|[\\s_-])(active|selected|current|on)([\\s_-]|$)/.test(c)||e.getAttribute('aria-pressed')==='true'||e.getAttribute('aria-selected')==='true';"
+            + "e.setAttribute('data-tvp-srv',t);out.push({t:t,h:h,a:on?1:0});}return JSON.stringify(out);})()";
 
     /** Clicks the server labelled [label]: the marked element, or (after a reload) the element with that text. */
     static String clickJs(String label) {
@@ -84,7 +88,9 @@ final class Servers {
                 if (o instanceof JSONObject) {
                     JSONObject j = (JSONObject) o;
                     String h = j.optString("h", "");
-                    out.add(new Server(j.optString("t"), h.startsWith("https://") || h.startsWith("http://") ? h : null));
+                    Server sv = new Server(j.optString("t"), h.startsWith("https://") || h.startsWith("http://") ? h : null);
+                    sv.active = j.optInt("a", 0) == 1;
+                    out.add(sv);
                 } else {
                     out.add(new Server(String.valueOf(o), null));
                 }
@@ -120,6 +126,8 @@ final class Servers {
     /** How long to wait for a server's video, and how long after switching before a video counts as its own. */
     static final long WAIT_MS = 10000, SETTLE_MS = 800, POLL_MS = 250;
     static final long[] PLAY_AT = {1500, 4000, 7000};
+    /** How long the server already in use gets to load something new before its current video is used. */
+    static final long INITIAL_WAIT_MS = 2500;
 
     // What pages load, for the log when a server shows no video: its frames, and addresses that look video-ish.
     private static final java.util.ArrayDeque<Object[]> seen = new java.util.ArrayDeque<>();
@@ -159,6 +167,10 @@ final class Servers {
         volatile boolean stopped;
         final Map<String, StreamProbe.Result> results = Collections.synchronizedMap(new LinkedHashMap<String, StreamProbe.Result>());
         int measuring;
+        /** The video playing when the test began, and the server it belongs to. */
+        String initialStream, initialOf;
+        /** The video of the server tested just before (its playlist keeps reloading for a moment after a switch). */
+        String previousStream;
         void stop() { stopped = true; }
     }
 
@@ -169,7 +181,13 @@ final class Servers {
     static Test test(final Page page, final List<Server> servers, final Progress p) {
         final Test t = new Test();
         final Handler h = new Handler(Looper.getMainLooper());
-        TvLog.i("tester", "testing " + servers.size() + " servers on " + TvLog.url(page.pageUrl()));
+        // What the page is playing as the test starts belongs to the server it shows as in use (else the first).
+        t.initialStream = page.lastStream();
+        int active = -1, count = 0;
+        for (int i = 0; i < servers.size(); i++) if (servers.get(i).active) { active = i; count++; }
+        t.initialOf = count == 1 ? servers.get(active).label : servers.isEmpty() ? null : servers.get(0).label;
+        TvLog.i("tester", "testing " + servers.size() + " servers on " + TvLog.url(page.pageUrl())
+                + (t.initialStream != null ? " · playing now (" + t.initialOf + "): " + TvLog.url(t.initialStream) : ""));
         next(page, servers, 0, t, h, p);
         return t;
     }
@@ -187,8 +205,15 @@ final class Servers {
             @Override public void run() {
                 if (t.stopped) return;
                 long now = SystemClock.uptimeMillis();
-                final String url = page.lastStreamAt() > switchedAt + SETTLE_MS ? page.lastStream() : null;
+                String seen = page.lastStreamAt() > switchedAt + SETTLE_MS ? page.lastStream() : null;
+                boolean own = s.label.equals(t.initialOf) && t.initialStream != null;
+                // The server already in use doesn't reload when clicked: its video is the one playing at the start.
+                if (own && now - switchedAt >= INITIAL_WAIT_MS && (seen == null || seen.equals(t.previousStream))) seen = t.initialStream;
+                // A playlist still reloading from the server before isn't this server's video; wait for a new one.
+                else if (seen != null && seen.equals(t.previousStream) && now - switchedAt < WAIT_MS) seen = null;
+                final String url = seen;
                 if (url == null && now - switchedAt < WAIT_MS) { h.postDelayed(this, POLL_MS); return; }
+                if (url != null) t.previousStream = url;
                 if (url == null) {
                     StreamProbe.Result r = new StreamProbe.Result();
                     r.error = "no video started in " + WAIT_MS / 1000 + " s";

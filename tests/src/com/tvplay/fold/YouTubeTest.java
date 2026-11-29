@@ -244,7 +244,7 @@ public class YouTubeTest {
 
         ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
         ShadowLooper.idleMainLooper();
-        assertNotNull(mc.get().getWindow().getDecorView().findViewWithTag("tool:youtube"));
+        assertNotNull(mc.get().getWindow().getDecorView().findViewWithTag("tool:browser"));
         mc.pause().stop().destroy();
     }
 }

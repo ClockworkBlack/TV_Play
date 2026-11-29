@@ -12,20 +12,36 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   chime on the TV, and walks you through fixing it.
 - **Picture doesn't fill the TV.** Tells DeX (the TV gets its own screen) apart from Screen mirroring, picks the TV's
   best resolution and refresh rate, and turns on the TV's low-lag game mode (ALLM) during games when the TV offers it.
+  **Smooth first:** the sharpest resolution the TV offers at 60 Hz; if a hub only carries 4K at 30 Hz, TV Play uses
+  1080p 60 Hz and says why. **Films without judder:** in the TV Browser, TV Play measures the video's frame rate and
+  switches the TV to a matching rate (24 Hz for films, 50 Hz for 25/50 fps TV) when the TV offers it, then back when the
+  video stops (Tools → Settings to turn off). **Best settings for this TV** (main screen → TV → Details, and Picture
+  check) lists what TV Play does by itself and what to set in the TV's menu.
 - **Games and any app full screen on the TV**, while the phone stays free for other things. Game files open straight
   into the game in ARMSX2, NetherSX2 (AetherSX2) and PPSSPP. Other emulators and game-streaming apps (RetroArch, Dolphin,
   DuckStation, Lemuroid, Moonlight, Steam Link, PS Remote Play, Xbox Game Pass, GeForce NOW) are offered when installed,
   and **+ Add app** puts any other app on the list.
 - **TV Browser:** a web page on the TV with a phone remote (touchpad, typing, controller support), ad and pop-up
-  blocking that learns, and saved pages.
+  blocking that learns, and saved pages. **🔗 Copy link** copies the page you're on (hold it to share); **📋 Paste link**
+  opens a link you copied.
 - **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
+  **Switching is one tap:** after you cast, the page stays open on the phone (muted). Pick another server or video
+  on it and the blue bar says **Switch <TV> to this video**; tap it and the same TV plays the new one (no TV chooser).
+  **☰ videos** lists everything the page loaded, newest first, with the one on the TV marked, plus **Send to a
+  different TV**. The browser remote has **🎞 Switch video** and **📺 Switch TV** (also for YouTube casts). Back closes
+  the page; the TV keeps playing.
   **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
   changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
   **Google Home:** every cast TV Play starts (page videos and YouTube) is an ordinary Cast session, so the TV and what
-  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools, the browser
-  remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
+  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools → Cast & Chromecast,
+  the browser remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
   turn off "Let others control your cast media" for it.
+- **Main-screen Tools**, grouped: **🌐 Open the browser (web & YouTube)** is the one tile that opens the TV Browser;
+  **📡 Cast & Chromecast** has Wireless DeX, Stop Chromecast and Google Home (the last two once you've cast);
+  **⚙ Settings** has the on/off switches (full-screen games, black phone screen, keep running in background, auto
+  best picture), with the same defaults as before. In the TV Browser, **🛡 Ad blocker** and **⚙ Page options** (desktop
+  site, third-party cookies, Open in Chrome) hold the less-used controls.
 - **YouTube on the TV without the YouTube app:** browse or search YouTube inside TV Play on the phone, then tap
   **Play on TV** or **Add to TV queue** on any video; the page stays open for the next pick. The TV's own YouTube app
   plays it (Chromecast TVs), and the remote's pause, skip, volume, stop and protection work as for other casts.
@@ -56,7 +72,7 @@ export ANDROID_HOME=/path/to/android-sdk
 
 - The ad/pop-up blocklists ship in `assets/`, unmodified, with their licenses (see [Credits](#credits)).
   `scripts/fetch-blocklists.sh` updates the bundled copies (needs `curl`). In the app they only update when you tap
-  **Update block list** (in **Show a web page on the TV**); TV Play never updates them on its own.
+  **Update block list** (TV Browser → **🛡 Ad blocker**); TV Play never updates them on its own.
 - Signing: with no settings, `build.sh` creates a personal key in `keystore/` (git-ignored) with a random password.
   **Keep that folder**: Android only installs an update over an existing install if it's signed with the same key.
   To use your own key, set `TVPLAY_KEYSTORE`, `TVPLAY_KEY_ALIAS`, `TVPLAY_STORE_PASS` (and `TVPLAY_KEY_PASS` if different).
@@ -71,8 +87,8 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-51 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
+69 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 
@@ -84,21 +100,28 @@ Screenshots go to `tests/build/pics`.
 | Network / Wi-Fi state, multicast | Finding Chromecast TVs on your Wi-Fi |
 | Foreground service, notifications | Keeps a game/page/cast running and controllable while you use other apps |
 | Vibrate | Controller rumble test |
-| Accessibility (optional, you turn it on) | Controller Guard: sees game-controller button presses (not keyboard typing) during a TV session to send them back to the game |
+| Hide overlay windows (Android 12+, no prompt) | Other apps can't draw over the browser remote (a fake keyboard, say) while you type a password |
+| Accessibility (optional, you turn it on) | Controller Guard: during a TV session Android passes key presses through it; it acts only on game-controller buttons (typing is ignored, never read or kept) to send them back to the game |
 
 TV Play can also see which installed apps have a launcher icon, to offer them in **+ Add app**.
 
 TV Play has no accounts, analytics, ads or trackers, and sends nothing to the developer. It never goes online on its
 own: it only connects when you use a feature: the pages you open (with the system WebView's Google Safe Browsing
-checks), looking for Chromecast TVs on your Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
-your TV when you use YouTube on the TV, and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and
-HaGeZi) when you tap **Update block list**.
+checks), Google Search when what you type in the TV Browser isn't a web address, looking for Chromecast TVs on your
+Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
+your TV when you use YouTube on the TV (with a random remote id that is new each time TV Play starts, never saved),
+and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**
+(with a generic User-Agent, not your phone's model).
+
+In the TV Browser, third-party cookies are off unless you turn them on (TV Browser → **⚙ Page options**), and a blocked pop-up's ad site is never contacted. While the phone is locked, a page on the TV keeps playing
+but can't be used until you unlock (△ still plays and pauses).
 
 Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it
 (cookies and logins, site data, cache and history, saved lists, the last Chromecast TV). When a TV page's password box is
 selected, what you type on the phone is hidden and the keyboard doesn't learn it; **Hide typing** does the same by hand.
 
-Security: reviewed against all 24 OWASP MASVS v2.1 controls; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
+Security: reviewed against all 24 OWASP MASVS v2.1 controls. 2.9 re-checked every earlier claim against the code and
+fixed what didn't hold; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
 
 ## Project layout
 

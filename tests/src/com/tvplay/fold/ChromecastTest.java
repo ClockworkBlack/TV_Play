@@ -79,6 +79,8 @@ public class ChromecastTest {
         assertFalse(CastMedia.isPart(CastMedia.classify(Uri.parse("https://other.y/s/master.m3u8")), l));
         l.add(0, CastMedia.classify(Uri.parse("https://ads.z/pre.mp4")));
         assertEquals("stream beats a video file", "https://cdn.x/live/master.m3u8", CastMedia.best(l).url);
+        l.add(CastMedia.classify(Uri.parse("https://other.y/s/master.m3u8")));
+        assertEquals("the newest stream: the server you switched to", "https://other.y/s/master.m3u8", CastMedia.best(l).url);
     }
 
     /** A fake Chromecast TV speaking the Cast protocol over a local socket. */
@@ -296,7 +298,7 @@ public class ChromecastTest {
         final FakeTv tv = new FakeTv();
         tv.start();
 
-        // Cast a page video from the TV Browser: the page closes once the TV plays it, so the tip must wait.
+        // Cast a page video from the TV Browser: the page stays open on the phone (to switch servers), so the tip shows there.
         Intent i = new Intent(app, TvBrowserActivity.class)
                 .putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/live")
                 .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
@@ -311,27 +313,33 @@ public class ChromecastTest {
         android.app.AlertDialog picker = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
         picker.getListView().performItemClick(null, 0, 0);
         tv.next("LOAD");
-        assertTrue("page closed after casting", b.isFinishing());
-        assertFalse("tip not used up on a closing page", Prefs.sp(app).getBoolean(GoogleHome.HINT_PREF, false));
-        bc.pause().stop().destroy();
-
-        // The main screen shows it while the cast plays, naming the TV, once.
-        ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
-        MainActivity a = mc.get();
         ShadowLooper.idleMainLooper();
+        assertFalse("page stays open after casting", b.isFinishing());
         android.app.Dialog tip = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(picker, tip);
         assertTrue(tip.isShowing());
         assertTrue(message(tip), message(tip).contains("“Test TV”") && message(tip).contains("Let others control your cast media"));
         assertTrue(Prefs.sp(app).getBoolean(GoogleHome.HINT_PREF, false));
         tip.dismiss();
+        bc.pause().stop().destroy();
+
+        // The main screen doesn't show it again.
+        ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = mc.get();
+        ShadowLooper.idleMainLooper();
         mc.pause().resume();
         ShadowLooper.idleMainLooper();
         assertSame("only once", tip, org.robolectric.shadows.ShadowDialog.getLatestDialog());
 
         // Tools → Find the TV in Google Home.
-        View tool = a.getWindow().getDecorView().findViewWithTag("tool:ghome");
+        View tool = a.getWindow().getDecorView().findViewWithTag("tool:castmenu");
         assertNotNull(tool);
         tool.performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog cm = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals(MainActivity.CAST_HOME, cm.getListView().getAdapter().getItem(2));
+        cm.getListView().performItemClick(null, 2, 2);
+        ShadowLooper.idleMainLooper();
         android.app.Dialog fromTools = org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertNotSame(tip, fromTools);
         assertTrue(message(fromTools).contains("“Test TV”"));
@@ -400,7 +408,7 @@ public class ChromecastTest {
         View root = mc.get().getWindow().getDecorView();
         View row = root.findViewWithTag("st:cc");
         assertNotNull("Chromecast row on the main screen", row);
-        assertNotNull(root.findViewWithTag("tool:stopcc"));
+        assertNotNull(root.findViewWithTag("tool:castmenu"));
         row.performClick();
         assertEquals("s1", tv.next("STOP").getString("sessionId"));
         assertFalse(Chromecast.active());
@@ -596,6 +604,67 @@ public class ChromecastTest {
         waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return !Chromecast.active(); } });
     }
 
+    /** Switching servers or videos while casting: the page stays open, one tap sends the new one to the same TV. */
+    @Test public void pageCast_switchServerOrVideo_oneTapToTheSameTv() throws Exception {
+        Prefs.sp(app).edit().putBoolean(GoogleHome.HINT_PREF, true).commit();
+        final FakeTv tv = new FakeTv();
+        tv.start();
+        Intent i = new Intent(app, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/live")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        View root = b.getWindow().getDecorView();
+        TextView bar = (TextView) root.findViewWithTag("cc:bar");
+        TextView videos = (TextView) root.findViewWithTag("cc:videos");
+        b.noteMedia(Uri.parse("https://cdn.server1.example/hls/master.m3u8"));
+        ShadowLooper.idleMainLooper();
+        assertEquals("one video: no list button", View.GONE, videos.getVisibility());
+        bar.performClick();
+        ShadowLooper.idleMainLooper();
+        CastUi.lastFinder.add(new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+        android.app.AlertDialog picker = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        picker.getListView().performItemClick(null, 0, 0);
+        assertEquals("https://cdn.server1.example/hls/master.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+        final Chromecast.Session s = Chromecast.session();
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return "PLAYING".equals(s.state.playerState); } });
+        assertFalse("page stays open for the next pick", b.isFinishing());
+        ShadowLooper.idleMainLooper();
+        assertTrue(bar.getText().toString(), bar.getText().toString().contains("On Test TV"));
+
+        // You pick server 2 on the page: its stream is the newest, and one tap switches the same TV, no TV chooser.
+        b.noteMedia(Uri.parse("https://cdn.server2.example/live/index.m3u8"));
+        ShadowLooper.idleMainLooper();
+        assertTrue(bar.getText().toString(), bar.getText().toString().contains("Switch Test TV to this video"));
+        assertEquals(View.VISIBLE, videos.getVisibility());
+        assertEquals("☰  2 videos", videos.getText().toString());
+        android.app.Dialog before = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        bar.performClick();
+        ShadowLooper.idleMainLooper();
+        assertSame("no TV chooser this time", before, org.robolectric.shadows.ShadowDialog.getLatestDialog());
+        assertEquals("https://cdn.server2.example/live/index.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+        assertSame("same connection, the TV's player stays open", s, Chromecast.session());
+        assertEquals("https://cdn.server2.example/live/index.m3u8", s.url);
+
+        // The list: newest first, the one on the TV marked, and another TV if you want.
+        videos.performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog list = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        String first = String.valueOf(list.getListView().getAdapter().getItem(0));
+        assertTrue(first, first.contains("cdn.server2.example") && first.contains("newest") && first.contains("on the TV"));
+        assertTrue(String.valueOf(list.getListView().getAdapter().getItem(1)).contains("cdn.server1.example"));
+        assertEquals(CastUi.DIFFERENT_TV, list.getListView().getAdapter().getItem(2));
+        list.getListView().performItemClick(null, 1, 1); // back to server 1
+        assertEquals("https://cdn.server1.example/hls/master.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+
+        // Back at the start of the page's history closes it; the TV keeps playing.
+        b.back();
+        assertTrue(b.isFinishing());
+        assertTrue(Chromecast.active());
+        bc.pause().stop().destroy();
+    }
+
     @Test public void browser_chromecastButton_opensPageThenSendBarAppears() throws Exception {
         ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
         BrowserActivity a = c.get();
@@ -639,6 +708,8 @@ public class ChromecastTest {
         c.pause().resume();
         ShadowLooper.idleMainLooper();
         View box = a.getWindow().getDecorView().findViewWithTag("cc:box");
+        assertNotNull("Switch video in the remote", a.getWindow().getDecorView().findViewWithTag("cc:video"));
+        assertNotNull(a.getWindow().getDecorView().findViewWithTag("cc:switch"));
         assertEquals(View.VISIBLE, box.getVisibility());
         a.getWindow().getDecorView().findViewWithTag("cc:stop").performClick();
         assertFalse(Chromecast.active());

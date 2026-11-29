@@ -60,11 +60,14 @@ final class CastMedia {
         return q < 0 ? f.url : f.url.substring(0, q);
     }
 
-    /** The one to cast: the first stream (the master playlist, with every quality) beats single video files. */
+    /**
+     * The one to cast: the newest stream (when you switch to another server, its stream is the one you want), streams
+     * (a master playlist, with every quality) before single video files. Quality levels never get here (isPart).
+     */
     static Found best(List<Found> l) {
         if (l == null || l.isEmpty()) return null;
-        for (Found f : l) if (HLS.equals(f.type)) return f;
-        for (Found f : l) if (DASH.equals(f.type)) return f;
+        for (int i = l.size() - 1; i >= 0; i--) if (HLS.equals(l.get(i).type)) return l.get(i);
+        for (int i = l.size() - 1; i >= 0; i--) if (DASH.equals(l.get(i).type)) return l.get(i);
         return l.get(l.size() - 1);
     }
 }

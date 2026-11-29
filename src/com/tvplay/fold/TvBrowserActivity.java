@@ -2,6 +2,7 @@ package com.tvplay.fold;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -22,7 +23,9 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -81,7 +84,12 @@ public class TvBrowserActivity extends Activity {
     // Chromecast: video addresses this page loaded (the TV can play these by itself)
     private final List<CastMedia.Found> media = new java.util.concurrent.CopyOnWriteArrayList<>();
     private boolean castMode;
-    private TextView castBar;
+    private TextView castBar, videosBtn;
+    private LinearLayout castRow;
+    /** Casts change (started, switched, stopped): keep the bar's text right. */
+    private final Chromecast.Listener castListener = new Chromecast.Listener() {
+        @Override public void changed(Chromecast.State st) { updateCastBar(); }
+    };
 
     // Ad blocker state
     private volatile boolean adOn;
@@ -164,6 +172,9 @@ public class TvBrowserActivity extends Activity {
         // Web pages never need the phone's files.
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
+        // Stated, not left to defaults: Google Safe Browsing checks on, and no location for pages.
+        ws.setSafeBrowsingEnabled(true);
+        ws.setGeolocationEnabled(false);
         adOn = Prefs.adBlock(this);
         AdBlock.init(this);
         // With the blocker on, pop-up windows come to onCreateWindow, where they are refused.
@@ -175,7 +186,8 @@ public class TvBrowserActivity extends Activity {
             }
         });
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        // Third-party cookies only if you turned them on in the browser remote's Page options (off by default).
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, Prefs.thirdPartyCookies(this));
         mobileUa = ws.getUserAgentString();
         desktopUa = desktopAgent(mobileUa);
         boolean ytPick = getIntent() != null && getIntent().getBooleanExtra(EXTRA_YOUTUBE, false);
@@ -212,7 +224,7 @@ public class TvBrowserActivity extends Activity {
                 if (!AdBlock.isAdHost(host)) return null;
                 if (site.equals(currentSite) || allowedSites.contains(site)) return null;
                 AdBlock.blocked.incrementAndGet();
-                return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                return emptyResponse();
             }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
                 String host = url == null ? null : Uri.parse(url).getHost();
@@ -239,6 +251,12 @@ public class TvBrowserActivity extends Activity {
                 if (userLoadUntil == Long.MAX_VALUE) userLoadUntil = SystemClock.uptimeMillis() + 1500;
                 if (url != null && url.startsWith("http")) Prefs.setLastUrl(TvBrowserActivity.this, url);
                 TvPlayService.update(TvBrowserActivity.this);
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                // The page's renderer crashed (a page can cause that) or Android stopped it to free memory. Left
+                // unhandled, Android ends all of TV Play with it: a cast, the game session, the black screen.
+                if (v == web) closeAfterRendererGone();
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -274,7 +292,9 @@ public class TvBrowserActivity extends Activity {
             @Override public boolean onJsPrompt(WebView v, String url, String msg, String def, android.webkit.JsPromptResult r) { r.cancel(); return true; }
             @Override public boolean onJsBeforeUnload(WebView v, String url, String msg, android.webkit.JsResult r) { r.confirm(); return true; }
             @Override public void onPermissionRequest(PermissionRequest request) {
-                // Allow protected (DRM) video, which streaming sites need; refuse camera/mic.
+                // Allow protected (DRM) video, which streaming sites need; refuse camera/mic. Not for ad and tracker
+                // frames inside the page: protected video gives the asking site an identifier for this phone.
+                if (isAdFrame(request.getOrigin(), currentSite)) { request.deny(); return; }
                 for (String res : request.getResources()) {
                     if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) {
                         request.grant(new String[]{PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID});
@@ -282,6 +302,9 @@ public class TvBrowserActivity extends Activity {
                     }
                 }
                 request.deny();
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                cb.invoke(origin, false, false); // pages on the TV never get the phone's location
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -321,11 +344,27 @@ public class TvBrowserActivity extends Activity {
         castBar.setPadding(Math.round(px(16)), Math.round(px(14)), Math.round(px(16)), Math.round(px(14)));
         castBar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { castNow(); } });
         castBar.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { chooseMedia(); return true; } });
+        // Next to it: every video the page has loaded (each server you tried), to pick or switch with one tap.
+        videosBtn = new TextView(this);
+        videosBtn.setTag("cc:videos");
+        videosBtn.setTextColor(Color.WHITE);
+        videosBtn.setTextSize(16);
+        videosBtn.setGravity(Gravity.CENTER);
+        videosBtn.setPadding(Math.round(px(12)), Math.round(px(14)), Math.round(px(12)), Math.round(px(14)));
+        videosBtn.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
+        videosBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { chooseMedia(); } });
+        castRow = new LinearLayout(this);
+        castRow.setOrientation(LinearLayout.HORIZONTAL);
+        castRow.addView(castBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        vbp.leftMargin = Math.round(px(10));
+        castRow.addView(videosBtn, vbp);
         FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         int m = Math.round(px(12));
         cbp.setMargins(m, m, m, Math.round(px(28)));
-        root.addView(castBar, cbp);
+        root.addView(castRow, cbp);
+        Chromecast.addListener(castListener);
 
         // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
         ytBar = new LinearLayout(this);
@@ -352,13 +391,16 @@ public class TvBrowserActivity extends Activity {
 
         setContentView(root);
         if (castMode) Ui.applyInsets(root, 0); else immersive();
-        TvQuality.apply(this, false);
+        applyPicture();
         applyInset();
+        h.postDelayed(fpsPoll, 3000);
         current = new WeakReference<>(this);
         dm = getSystemService(DisplayManager.class);
         if (dm != null) dm.registerDisplayListener(displayListener, h);
         if (Build.VERSION.SDK_INT >= 33) {
-            backCallback = new OnBackInvokedCallback() { @Override public void onBackInvoked() { back(); } };
+            backCallback = new OnBackInvokedCallback() {
+                @Override public void onBackInvoked() { if (lockedNow()) lockedNote(); else back(); }
+            };
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
         }
         String url = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_URL);
@@ -392,6 +434,7 @@ public class TvBrowserActivity extends Activity {
             try { getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); } catch (Throwable ignored) {}
         }
         if (current.get() == this) current = new WeakReference<>(null);
+        Chromecast.removeListener(castListener);
         if (web != null && root != null) {
             root.removeView(web);
             web.destroy();
@@ -401,10 +444,93 @@ public class TvBrowserActivity extends Activity {
         TvPlayService.update(this);
     }
 
+    // ------------------------------------------------------------------ picture: match the video's frame rate
+
+    /**
+     * Measures the frame rate of the video playing on the page (frames shown per second of video). Plain page script,
+     * read back with evaluateJavascript (no bridge into the app). 'none' = nothing playing, 'wait' = measuring.
+     */
+    static final String FPS_JS = "(function(){try{var v=[].slice.call(document.querySelectorAll('video')).filter(function(x){"
+            + "return !x.paused&&!x.ended&&x.readyState>2&&x.videoWidth>0})[0];if(!v)return 'none';"
+            + "if(!v.requestVideoFrameCallback)return 'wait';var s=v.__tvpFps;"
+            + "if(!s){s=v.__tvpFps={t0:-1};var cb=function(now,md){if(s.t0<0||md.mediaTime<s.t0){s.t0=md.mediaTime;s.f0=md.presentedFrames;s.dt=0;}"
+            + "else{s.dt=md.mediaTime-s.t0;s.df=md.presentedFrames-s.f0;}v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb);return 'wait';}"
+            + "if(!s.dt||s.dt<2)return 'wait';var r=s.df/s.dt;if(s.dt>8)s.t0=-1;return String(r)}catch(e){return 'none'}})()";
+
+    private int videoModeId = -1, quietPolls;
+
+    private final Runnable fpsPoll = new Runnable() {
+        @Override public void run() {
+            if (web == null || isFinishing()) return;
+            h.postDelayed(this, 3000);
+            Display d = Displays.displayOf(TvBrowserActivity.this);
+            if (castMode || d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+            if (!Prefs.bestPicture(TvBrowserActivity.this) || !Prefs.matchFrameRate(TvBrowserActivity.this)) {
+                if (videoModeId != -1) { videoModeId = -1; applyPicture(); }
+                return;
+            }
+            web.evaluateJavascript(FPS_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String v) { onVideoFps(v == null ? "none" : v.replace("\"", "")); }
+            });
+        }
+    };
+
+    /** A measurement came back: switch the TV to a matching rate, or back to normal once the video has stopped. */
+    void onVideoFps(String v) {
+        Display d = Displays.displayOf(this);
+        if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+        if ("none".equals(v)) {
+            if (++quietPolls >= 3 && videoModeId != -1) {
+                videoModeId = -1;
+                applyPicture();
+                show("TV back to " + TvQuality.modeText(TvQuality.bestMode(d)), 2500);
+            }
+            return;
+        }
+        double fps;
+        try { fps = TvQuality.snapFps(Double.parseDouble(v)); } catch (NumberFormatException e) { return; }
+        if (fps <= 0) return;
+        quietPolls = 0;
+        Display.Mode best = TvQuality.bestMode(d), m = TvQuality.videoMode(d, fps);
+        int want = m == null || best == null || m.getModeId() == best.getModeId() ? -1 : m.getModeId();
+        if (want == videoModeId) return;
+        videoModeId = want;
+        applyPicture();
+        if (want != -1) show("🎬  TV set to " + TvQuality.modeText(m) + " to match this " + String.format(java.util.Locale.US, "%.3g", fps)
+                + " fps video (smoother motion)", 3500);
+    }
+
+    /** Best picture for the TV (Tools → Settings), or the video-matching mode while one plays. */
+    private void applyPicture() {
+        TvQuality.apply(this, false);
+        if (videoModeId == -1) return;
+        Display d = Displays.displayOf(this);
+        if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) return;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = videoModeId;
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** The page's renderer is gone: this WebView can't be used again. Close the page, keep the rest of TV Play running. */
+    private void closeAfterRendererGone() {
+        WebView v = web;
+        web = null;
+        h.removeCallbacks(pumpKeys);
+        keyQueue.clear();
+        hideCustom();
+        if (root != null && v != null) root.removeView(v);
+        if (v != null) { try { v.destroy(); } catch (Throwable ignored) {} }
+        Ui.toast(this, "The web page stopped working, so TV Play closed it. Open it again from the phone.");
+        finish();
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && !castMode) { immersive(); TvQuality.apply(this, false); }
+        if (hasFocus && !castMode) { immersive(); applyPicture(); }
     }
 
     private void immersive() {
@@ -472,24 +598,55 @@ public class TvBrowserActivity extends Activity {
 
     boolean castMode() { return castMode; }
 
+    private void showCastRow(boolean show) {
+        int v = show ? View.VISIBLE : View.GONE;
+        castRow.setVisibility(v);
+        castBar.setVisibility(v);
+    }
+
+    /** The page cast that's on the TV now (not YouTube), or null. */
+    static Chromecast.Session pageCast() {
+        Chromecast.Session s = Chromecast.session();
+        return s != null && !s.isClosed() && !s.youtube() ? s : null;
+    }
+
     private void updateCastBar() {
         if (castBar == null) return;
         String vid = castMode ? YouTubeCast.videoId(pageUrl) : null;
         if (ytBar != null) ytBar.setVisibility(vid != null ? View.VISIBLE : View.GONE);
-        if (vid != null) { castBar.setVisibility(View.GONE); return; }
+        if (vid != null) { showCastRow(false); return; }
+        videosBtn.setVisibility(View.GONE);
         if (castMode && YouTubeCast.isYouTube(pageUrl)) {
             // On YouTube but not on a video yet.
-            castBar.setVisibility(View.VISIBLE);
+            showCastRow(true);
             castBar.setText("▶  YouTube: tap a video, then “Play on TV”");
             castBar.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFFE53935, 1.5f));
             return;
         }
-        boolean show = castMode && !Chromecast.active();
-        castBar.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (!show) return;
-        boolean ready = bestMedia() != null;
-        castBar.setText(ready ? "📡  Chromecast: send this video to the TV" : "📡  Chromecast: press play on the video…");
-        castBar.setBackground(Ui.round(this, ready ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
+        showCastRow(castMode);
+        if (!castMode) return;
+        CastMedia.Found f = bestMedia();
+        Chromecast.Session s = pageCast();
+        int n = media.size();
+        if (n >= 2) {
+            videosBtn.setVisibility(View.VISIBLE);
+            videosBtn.setText("☰  " + n + " videos");
+        }
+        boolean primary;
+        if (f == null) {
+            castBar.setText("📡  Chromecast: press play on the video…");
+            primary = false;
+        } else if (s != null && f.url.equals(s.url)) {
+            castBar.setText("📡  On " + s.device.name + ". Pick another server or video here to switch");
+            primary = false;
+        } else if (s != null) {
+            castBar.setText("📡  Switch " + s.device.name + " to this video");
+            primary = true;
+        } else {
+            castBar.setText("📡  Chromecast: send this video to the TV");
+            primary = true;
+        }
+        castBar.setBackground(Ui.round(this, primary ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
         castBar.setEnabled(true);
     }
 
@@ -541,32 +698,54 @@ public class TvBrowserActivity extends Activity {
     private void castNow() {
         CastMedia.Found f = bestMedia();
         if (f == null) {
-            show("Start the video on the page first (tap its ▶). If there are several videos, press and hold this bar to pick one.", 3500);
+            show("Start the video on the page first (tap its ▶). If the site has several servers, pick one and press play.", 3500);
             return;
         }
+        Chromecast.Session s = pageCast();
+        if (s != null && f.url.equals(s.url)) { chooseMedia(); return; } // already on the TV: offer the others
         castMedia(f);
     }
 
-    /** Hold the blue bar: choose the video, if the page has several. */
-    private void chooseMedia() {
-        final List<CastMedia.Found> l = foundMedia();
-        if (l.size() < 2) { castNow(); return; }
-        String[] names = new String[l.size()];
-        for (int i = 0; i < l.size(); i++) names[i] = l.get(i).label();
-        Ui.show(Ui.dialog(this).setTitle("Which video?").setItems(names, new android.content.DialogInterface.OnClickListener() {
-            @Override public void onClick(android.content.DialogInterface d, int w) { castMedia(l.get(w)); }
-        }).setNegativeButton("Cancel", null));
-    }
-
-    private void castMedia(final CastMedia.Found f) {
-        CastUi.pick(this, f, titleForRemote(), new Runnable() {
-            @Override public void run() {
-                // The TV streams it by itself now: close the page so it doesn't play twice.
-                Ui.toast(TvBrowserActivity.this, "Playing on the TV. Your phone is free: control it from the TV Play notification or Browser remote.");
-                finish();
-            }
+    /** Every video this page loaded, newest first (the server you picked last is on top). */
+    void chooseMedia() {
+        List<CastMedia.Found> l = foundMedia();
+        if (l.isEmpty()) { castNow(); return; }
+        CastUi.chooseVideo(this, l, titleForRemote(), new Runnable() {
+            @Override public void run() { castStarted(); }
         });
     }
+
+    /** Sends [f]: to the TV that's casting now (no need to pick it again), otherwise to a TV you pick. */
+    private void castMedia(final CastMedia.Found f) {
+        CastUi.sendVideo(this, f, titleForRemote(), new Runnable() {
+            @Override public void run() { castStarted(); }
+        });
+    }
+
+    /**
+     * The TV plays the video by itself now. The page stays open (quiet) so you can try another server or video and
+     * switch with one tap; Back closes it.
+     */
+    void castStarted() {
+        if (isFinishing() || web == null) return;
+        pageCasting = true;
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();v.muted=true;})", null);
+        h.removeCallbacks(quietPhone);
+        h.postDelayed(quietPhone, 1500);
+        show("Playing on the TV. To switch, pick another server or video here and tap the blue bar. Back closes this page.", 5000);
+        updateCastBar();
+    }
+
+    private boolean pageCasting;
+
+    /** While a page video plays on the TV, the phone's copy stays muted. Not paused: a server you start must load. */
+    private final Runnable quietPhone = new Runnable() {
+        @Override public void run() {
+            if (!pageCasting || web == null || pageCast() == null) return;
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
+            h.postDelayed(this, 1500);
+        }
+    };
 
     /** For "Clear data": empties this page's cache and back/forward history. */
     void clearCacheAndHistory() {
@@ -605,6 +784,7 @@ public class TvBrowserActivity extends Activity {
     void back() {
         if (customView != null) { hideCustom(); return; }
         if (web != null && web.canGoBack()) web.goBack();
+        else if (castMode) finish(); // the phone page for Chromecast: nothing to go back to, so close it
         else show("Start of this page's history");
     }
 
@@ -772,7 +952,11 @@ public class TvBrowserActivity extends Activity {
                 + "   ·   Wanted it? Press Options, or “Open blocked page” on the phone", 4500);
     }
 
-    /** Opens the pop-up in a hidden, script-free view just long enough to see where it goes. */
+    /**
+     * Gives the pop-up a hidden, script-free view just long enough to see where it goes. Nothing is fetched from
+     * another site: the address alone says where it was going, so the ad network never gets the visit (or your
+     * cookies for it). Only a hop on the page's own site is loaded, to see where it leads.
+     */
     private boolean catchPopup(android.os.Message resultMsg) {
         if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) return false;
         final WebView sniff;
@@ -781,7 +965,10 @@ public class TvBrowserActivity extends Activity {
         } catch (Throwable t) {
             return false;
         }
-        sniff.getSettings().setJavaScriptEnabled(false);
+        WebSettings ss = sniff.getSettings();
+        ss.setJavaScriptEnabled(false);
+        ss.setAllowFileAccess(false);
+        ss.setAllowContentAccess(false);
         final String page = currentSite;
         final Runnable kill = new Runnable() {
             @Override public void run() { try { sniff.stopLoading(); sniff.destroy(); } catch (Throwable ignored) {} }
@@ -799,20 +986,44 @@ public class TvBrowserActivity extends Activity {
                 h.post(kill);
             }
 
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { seen(r.getUrl()); return done; }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!"http".equals(u.getScheme()) && !"https".equals(u.getScheme())) return true; // no apps, no files
+                seen(u);
+                return done;
+            }
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap b) {
                 if (url != null && !url.startsWith("about:")) seen(Uri.parse(url));
                 if (done) v.stopLoading();
             }
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                if (r.isForMainFrame()) return null;
-                return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                // Background thread. Pictures, scripts and frames are never needed.
+                if (!r.isForMainFrame()) return emptyResponse();
+                if (popupHopOnPageSite(page, r.getUrl())) return null;
+                final Uri u = r.getUrl();
+                h.post(new Runnable() { @Override public void run() { seen(u); } });
+                return emptyResponse(); // learned from the address; never sent to that site
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                h.post(kill); // the renderer is shared: don't let this hidden view take TV Play down with it
+                return true;
             }
         });
         ((WebView.WebViewTransport) resultMsg.obj).setWebView(sniff);
         resultMsg.sendToTarget();
         h.postDelayed(kill, 8000);
         return true;
+    }
+
+    /** For the pop-up catcher: is [u] a web address on the page's own site (safe to follow to see where it leads)? */
+    static boolean popupHopOnPageSite(String pageSite, Uri u) {
+        if (u == null || u.getHost() == null || pageSite == null || pageSite.isEmpty()) return false;
+        if (!"http".equals(u.getScheme()) && !"https".equals(u.getScheme())) return false;
+        return AdBlock.site(u.getHost()).equals(pageSite);
+    }
+
+    private static android.webkit.WebResourceResponse emptyResponse() {
+        return new android.webkit.WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
     }
 
     /** Third-party sites this page loaded that aren't blocked yet, busiest first. */
@@ -858,10 +1069,76 @@ public class TvBrowserActivity extends Activity {
         show(on ? "Ad blocker on" : "Ad blocker off");
     }
 
+    void setThirdPartyCookies(boolean on) {
+        if (web == null) return;
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, on);
+        web.reload();
+        show(on ? "Third-party cookies on" : "Third-party cookies off");
+    }
+
+    /**
+     * Is [origin] (a frame asking for something) a known ad or tracker site embedded in the page? Checked whether or not
+     * the blocker is on. The page's own site is never one: you chose to open it.
+     */
+    static boolean isAdFrame(Uri origin, String pageSite) {
+        String host = origin == null ? null : origin.getHost();
+        return host != null && !AdBlock.site(host).equals(pageSite) && AdBlock.isAdHost(host);
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) lastInputAt = SystemClock.uptimeMillis(); // mouse or touch on the TV
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            touchLocked = lockedNow();
+            if (touchLocked) lockedNote();
+            else lastInputAt = SystemClock.uptimeMillis(); // mouse or touch on the TV
+        }
+        if (touchLocked) return true; // the whole gesture
         return super.dispatchTouchEvent(e);
+    }
+
+    // ------------------------------------------------------------------ phone locked
+    //
+    // The page stays on the TV while the phone is locked, so a video keeps playing, but it can't be used until the
+    // phone is unlocked: otherwise anyone with the controller, or a mouse or keyboard plugged into DeX, could use
+    // your signed-in sites. (On the phone itself the page never shows over the lock screen at all.)
+
+    private boolean touchLocked;
+    private boolean lockedCache;
+    private long lockCheckedAt = -1, lockedNoteAt = -1;
+
+    /** Is the phone locked (its PIN, pattern, password or fingerprint is needed)? */
+    boolean lockedNow() {
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        lockedCache = km != null && km.isDeviceLocked();
+        lockCheckedAt = SystemClock.uptimeMillis();
+        return lockedCache;
+    }
+
+    /** The same, asking Android at most twice a second (mouse and stick movements come in streams). */
+    private boolean lockedCached() {
+        long now = SystemClock.uptimeMillis();
+        return lockCheckedAt >= 0 && now - lockCheckedAt < 500 ? lockedCache : lockedNow();
+    }
+
+    private void lockedNote() {
+        long now = SystemClock.uptimeMillis();
+        if (lockedNoteAt >= 0 && now - lockedNoteAt < 4000) return;
+        lockedNoteAt = now;
+        show("🔒  Unlock the phone to use this page. △ still plays and pauses.", 3500);
+    }
+
+    /** What still works on the TV while the phone is locked: play/pause, filling the TV, volume and media keys. */
+    static boolean allowedWhileLocked(KeyEvent e) {
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_VOLUME_UP: case KeyEvent.KEYCODE_VOLUME_DOWN: case KeyEvent.KEYCODE_VOLUME_MUTE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_Y: case KeyEvent.KEYCODE_BUTTON_X:
+                return Controllers.fromGamepad(e);
+            default:
+                return false;
+        }
     }
 
     private void js(String code, final String... map) {
@@ -957,6 +1234,10 @@ public class TvBrowserActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (!allowedWhileLocked(e) && lockedNow()) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) lockedNote();
+            return true;
+        }
         if (!Controllers.fromGamepad(e)) return super.dispatchKeyEvent(e);
         boolean up = e.getAction() == KeyEvent.ACTION_UP;
         switch (e.getKeyCode()) {
@@ -994,6 +1275,7 @@ public class TvBrowserActivity extends Activity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (lockedCached()) { vx = vy = sv = 0; return true; } // no pointer, scrolling or hovering while locked
         if (!Controllers.fromJoystick(e)) return super.dispatchGenericMotionEvent(e);
         vx = e.getAxisValue(MotionEvent.AXIS_X);
         vy = e.getAxisValue(MotionEvent.AXIS_Y);

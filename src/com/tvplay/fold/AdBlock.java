@@ -302,19 +302,45 @@ final class AdBlock {
         }, "tvplay-adblock-update").start();
     }
 
+    /**
+     * Sent instead of Android's default User-Agent, which names the phone model and its exact Android build
+     * ("Dalvik/2.1.0 (Linux; U; Android 14; SM-F946B Build/...)"). Every TV Play looks the same to GitHub.
+     */
+    static final String USER_AGENT = "TVPlay";
+    /** A download bigger than this isn't a real blocklist: it's refused, not cut short and used. */
+    static final long MAX_BYTES = 40_000_000;
+
+    /** The connection "Update block list" uses (not connected yet). */
+    static HttpURLConnection connection(String url) throws java.io.IOException {
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        con.setConnectTimeout(15000);
+        con.setReadTimeout(30000);
+        con.setUseCaches(false);
+        con.setRequestProperty("User-Agent", USER_AGENT);
+        return con;
+    }
+
+    /** Copies [in] to [out]; false (stop) as soon as it's more than [max] bytes. */
+    static boolean copyAtMost(InputStream in, OutputStream out, long max) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        long total = 0;
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > max) return false;
+            out.write(buf, 0, n);
+        }
+        return true;
+    }
+
     private static boolean download(Context c, String[] src) {
         File tmp = new File(c.getFilesDir(), src[0] + ".tmp");
         HttpURLConnection con = null;
         try {
-            con = (HttpURLConnection) new URL(src[1]).openConnection();
-            con.setConnectTimeout(15000);
-            con.setReadTimeout(30000);
+            con = connection(src[1]);
             if (con.getResponseCode() != 200) return false;
             try (InputStream in = con.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[1 << 16];
-                int n;
-                long total = 0;
-                while ((n = in.read(buf)) > 0 && total < 40_000_000) { out.write(buf, 0, n); total += n; }
+                if (!copyAtMost(in, out, MAX_BYTES)) return false; // keep the old list
             }
             long[] l;
             try (InputStream in = new FileInputStream(tmp)) { l = parse(in); }

@@ -142,11 +142,45 @@ public class SmokeTest {
         assertNotNull(byTag(a, "st:pad"));
         assertNotNull(byTag(a, "tool:test"));
         // tapping every row and tool must not crash
-        for (String t : new String[]{"st:tv", "st:pad", "tool:full", "tool:black", "tool:fix", "tool:sound"}) {
+        for (String t : new String[]{"st:tv", "st:pad", "tool:settings", "tool:fix", "tool:sound"}) {
             View v = byTag(a, t);
             if (v != null) v.performClick();
             idle(300);
         }
+        c.pause().stop().destroy();
+    }
+
+    /** Tools: the on/off settings live in one Settings dialog; same defaults, each switch applies at once. */
+    @Test
+    public void tools_settingsInOneDialog_defaultsUnchanged() {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        idle(300);
+        for (String gone : new String[]{"tool:full", "tool:black", "tool:bg", "tool:best"}) assertNull(gone, byTag(a, gone));
+        TextView br = (TextView) byTag(a, "tool:browser");
+        assertTrue("one tile clearly opens the browser", br.getText().toString().contains("Open the browser"));
+        br.performClick();
+        assertEquals(BrowserActivity.class.getName(), shadowOf(a).getNextStartedActivity().getComponent().getClassName());
+        for (String gone : new String[]{"tool:youtube", "tool:cast", "tool:stopcc", "tool:ghome"}) assertNull(gone, byTag(a, gone));
+        assertNotNull(byTag(a, "tool:privacy"));
+        assertNotNull(byTag(a, "tool:credits"));
+        assertTrue(Prefs.fullscreenOnTv(app) && Prefs.blackScreen(app) && Prefs.background(app) && Prefs.bestPicture(app));
+
+        byTag(a, "tool:settings").performClick();
+        idle(100);
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        android.widget.ListView l = d.getListView();
+        assertEquals(5, l.getAdapter().getCount());
+        for (int i = 0; i < 5; i++) assertTrue("shows the current value: on", l.isItemChecked(i));
+        a.applySetting(0, false);
+        assertFalse(Prefs.fullscreenOnTv(app));
+        a.applySetting(3, false);
+        assertFalse(Prefs.bestPicture(app));
+        a.applySetting(2, false);
+        assertFalse(Prefs.background(app));
+        assertTrue("untouched", Prefs.blackScreen(app));
+        d.dismiss();
+        idle(100);
         c.pause().stop().destroy();
     }
 
@@ -738,8 +772,36 @@ public class SmokeTest {
         Display tv = app.getSystemService(DisplayManager.class).getDisplay(id);
         assertEquals("full resolution at 60 Hz", 3, TvQuality.bestMode(tv).getModeId());
         ShadowDisplayManager.setSupportedModes(id, m1080_120, m4k30, m4k24);
-        assertEquals("no 60 at 4K: highest up to 60", 2, TvQuality.bestMode(tv).getModeId());
+        assertEquals("4K only at 30 Hz: smooth 1080p instead", 1, TvQuality.bestMode(tv).getModeId());
         assertEquals("4K 30 Hz", TvQuality.modeText(m4k30));
+        String limit = TvQuality.limitText(tv);
+        assertTrue(limit, limit.startsWith("4K is only offered at 30 Hz") && limit.contains("1080p 120 Hz") && limit.contains("HDMI 2.0"));
+        ShadowDisplayManager.setSupportedModes(id, m4k30, m4k24);
+        assertEquals("nothing smooth at all: the old rule (highest up to 60)", 2, TvQuality.bestMode(tv).getModeId());
+
+        // Videos: the TV switches to a rate that fits the video's frames, at the same resolution.
+        Display.Mode m4k50 = mode(6, 3840, 2160, 50f), m1080_24 = mode(7, 1920, 1080, 24f);
+        ShadowDisplayManager.setSupportedModes(id, m4k60, m4k24, m4k50, m1080_24, mode(8, 1920, 1080, 60f));
+        assertEquals("films: 24 Hz", 4, TvQuality.videoMode(tv, 24).getModeId());
+        assertEquals("23.976 fits 24 Hz too", 4, TvQuality.videoMode(tv, TvQuality.snapFps(23.98)).getModeId());
+        assertEquals("25 fps TV: 50 Hz", 6, TvQuality.videoMode(tv, 25).getModeId());
+        assertEquals("30 fps fits 60 Hz: no switch", 3, TvQuality.videoMode(tv, 30).getModeId());
+        assertEquals("60 fps: no switch", 3, TvQuality.videoMode(tv, 59.94).getModeId());
+        ShadowDisplayManager.setSupportedModes(id, m4k60, mode(9, 3840, 2160, 120f));
+        assertEquals("120 Hz shows 24 fps evenly", 9, TvQuality.videoMode(tv, 24).getModeId());
+        ShadowDisplayManager.setSupportedModes(id, m4k60);
+        assertEquals("nothing better offered: stay", 3, TvQuality.videoMode(tv, 25).getModeId());
+        assertEquals(23.976, TvQuality.snapFps(23.9), 1e-9);
+        assertEquals("not a video rate", -1, TvQuality.snapFps(37), 1e-9);
+        assertTrue(TvQuality.cadenceOk(120, 24) && TvQuality.cadenceOk(50, 25) && !TvQuality.cadenceOk(60, 25) && !TvQuality.cadenceOk(60, 24));
+        ShadowDisplayManager.setSupportedModes(id, m4k60, m4k24, m4k50);
+        String advice = TvQuality.advice(app, tv);
+        assertTrue(advice, advice.contains("films at 24 Hz") && advice.contains("25/50 fps TV at 50 Hz") && advice.contains("24, 50, 60 Hz"));
+        assertTrue(TvQuality.summary(app, tv).contains("Best settings for this TV:"));
+        Prefs.setMatchFrameRate(app, false);
+        assertTrue(TvQuality.advice(app, tv).contains("frame-rate matching is off"));
+        Prefs.setMatchFrameRate(app, true);
+        ShadowDisplayManager.setSupportedModes(id, m1080_120, m4k30, m4k24);
         shadowOf(tv).setDisplayHdrCapabilities(id, 1000f, 500f, 0.05f, Display.HdrCapabilities.HDR_TYPE_HDR10, Display.HdrCapabilities.HDR_TYPE_HLG);
         assertTrue(TvQuality.hdrText(tv).contains("HDR10"));
         assertNotNull(TvQuality.summary(app, tv));

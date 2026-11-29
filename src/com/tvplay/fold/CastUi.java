@@ -90,6 +90,47 @@ final class CastUi {
         Ui.toast(a, "Sending to " + d.name + "…");
     }
 
+    /**
+     * Sends a page video. While a page video is already casting, it goes to that same TV straight away (you picked it
+     * a moment ago), so switching servers or videos is one tap; otherwise you pick the TV. [started] runs once it's sent.
+     */
+    static void sendVideo(final Activity a, final CastMedia.Found f, final String title, final Runnable started) {
+        Chromecast.Session s = TvBrowserActivity.pageCast();
+        if (s == null) { pick(a, f, title, started); return; }
+        if (f.url.equals(s.url)) { Ui.toast(a, "That video is already playing on " + s.device.name + "."); return; }
+        s.switchTo(f.url, f.type);
+        Ui.toast(a, "Switching " + s.device.name + " to this video…");
+        if (started != null) started.run();
+    }
+
+    /**
+     * The videos a page loaded, newest first, the one on the TV marked. Tap one to play it (on the TV that's casting,
+     * or a TV you pick). While casting there's also "Send to a different TV".
+     */
+    static void chooseVideo(final Activity a, List<CastMedia.Found> found, final String title, final Runnable started) {
+        final List<CastMedia.Found> l = new ArrayList<>(found);
+        java.util.Collections.reverse(l);
+        final Chromecast.Session s = TvBrowserActivity.pageCast();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < l.size(); i++) {
+            CastMedia.Found f = l.get(i);
+            String n = (i + 1) + ". " + f.label() + (i == 0 && l.size() > 1 ? " · newest" : "");
+            if (s != null && f.url.equals(s.url)) n = "▶  " + n + " · on the TV";
+            names.add(n);
+        }
+        if (s != null) names.add(DIFFERENT_TV);
+        Ui.show(Ui.dialog(a).setTitle(s != null ? "Play which video on " + s.device.name + "?" : "Which video?")
+                .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (w < l.size()) sendVideo(a, l.get(w), title, started);
+                        else pick(a, new CastMedia.Found(s.url, s.type), title, started); // same video, another TV
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    static final String DIFFERENT_TV = "📺  Send to a different TV…";
+
     /** Plays a YouTube video on a TV you pick (always asks which TV). [after] gets the result. */
     static void playYouTube(final Activity a, final String videoId, final String title, final Chromecast.YouTubeDone after) {
         pickTv(a, new TvPicked() {

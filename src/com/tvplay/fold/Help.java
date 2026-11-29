@@ -78,7 +78,8 @@ final class Help {
                         + "2. Find TV Play Controller Guard (on Samsung it's under Installed apps) and switch it on.\n\n"
                         + "If the switch is greyed out or says “Restricted setting” (normal for apps installed from a file):\n"
                         + "• Tap “Open App info”, then ⋮ (top right) → Allow restricted settings, then go back and switch it on.\n\n"
-                        + "What it does: only while a TV Play game is running, if a controller button press would land on the phone instead of the game, it sends the controller back to the TV game and shows a short note on the TV. It doesn't read or keep anything you type.")
+                        + "What it does: only while a TV Play game is running, if a controller button press would land on the phone instead of the game, it sends the controller back to the TV game and shows a short note on the TV.\n\n"
+                        + "What it sees: during a game, Android passes key presses through it. It ignores everything except game-controller buttons and only checks which app is in front. It never reads or keeps what you type or what's on the screen.")
                 .setPositiveButton("Open Accessibility", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { AudioCheck.start(a, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                 })

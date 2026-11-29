@@ -98,13 +98,25 @@ public class BrowserActivity extends Activity {
         TextView go = Ui.button(this, "📺  Show on TV", Ui.PRIMARY, new View.OnClickListener() {
             @Override public void onClick(View v) { showTyped(); }
         });
-        TextView paste = Ui.button(this, "Paste link", Ui.NORMAL, new View.OnClickListener() {
+        TextView paste = Ui.button(this, "📋  Paste link", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { paste(); }
         });
+        paste.setTextSize(14);
+        paste.setTag("link:paste");
+        // Copy the page you're on (on the TV, or on the phone for Chromecast), to paste anywhere. Hold to share it.
+        TextView copy = Ui.button(this, "🔗  Copy link", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { copyLink(); }
+        });
+        copy.setTextSize(14);
+        copy.setTag("link:copy");
+        copy.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { shareLink(); return true; } });
         row.addView(go, Ui.weight(this, 1.4f, 0));
         LinearLayout.LayoutParams pp = Ui.weight(this, 1f, 0);
-        pp.leftMargin = Ui.dp(this, 10);
+        pp.leftMargin = Ui.dp(this, 8);
         row.addView(paste, pp);
+        LinearLayout.LayoutParams cpp = Ui.weight(this, 1f, 0);
+        cpp.leftMargin = Ui.dp(this, 8);
+        row.addView(copy, cpp);
         box.addView(row, Ui.matchWrap(this, 10));
 
         TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
@@ -122,74 +134,23 @@ public class BrowserActivity extends Activity {
         box.addView(yt, Ui.matchWrap(this, 10));
         buildCastControls(box);
 
+        // Everything else is in two menus, so the screen keeps to what you do most: open a page, cast, YouTube.
         LinearLayout row2 = Ui.hbox(this);
-        desktopBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean d = !Prefs.desktopSite(BrowserActivity.this);
-                Prefs.setDesktopSite(BrowserActivity.this, d);
-                TvBrowserActivity b = TvBrowserActivity.current();
-                if (b != null) b.setDesktop(d);
-                updateStatus();
-            }
-        });
-        desktopBtn.setTextSize(14);
-        TextView chrome = Ui.button(this, "Open in Chrome instead", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { openInChrome(); }
-        });
-        chrome.setTextSize(14);
-        row2.addView(desktopBtn, Ui.weight(this, 1f, 0));
-        LinearLayout.LayoutParams cp = Ui.weight(this, 1f, 0);
-        cp.leftMargin = Ui.dp(this, 10);
-        row2.addView(chrome, cp);
-        box.addView(row2, Ui.matchWrap(this, 10));
-
-        LinearLayout row3 = Ui.hbox(this);
         adBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean on = !Prefs.adBlock(BrowserActivity.this);
-                Prefs.setAdBlock(BrowserActivity.this, on);
-                TvBrowserActivity b = TvBrowserActivity.current();
-                if (b != null) b.setAdBlock(on);
-                updateStatus();
-            }
+            @Override public void onClick(View v) { adMenu(); }
         });
         adBtn.setTextSize(14);
-        final TextView upd = Ui.button(this, "Update block list", Ui.NORMAL, null);
-        upd.setTextSize(14);
-        upd.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                upd.setEnabled(false);
-                upd.setText("Updating…");
-                AdBlock.update(BrowserActivity.this, new AdBlock.Done() {
-                    @Override public void done(boolean ok, int count) {
-                        upd.setEnabled(true);
-                        upd.setText("Update block list");
-                        Ui.toast(BrowserActivity.this, ok ? "Block list updated: " + String.format(java.util.Locale.US, "%,d", count) + " ad sites"
-                                : "Couldn't download the list. Check the internet connection.");
-                        if (!isFinishing()) updateStatus();
-                    }
-                });
-            }
+        adBtn.setTag("ad:menu");
+        desktopBtn = Ui.button(this, "⚙  Page options ›", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { pageOptions(); }
         });
-        row3.addView(adBtn, Ui.weight(this, 1f, 0));
-        LinearLayout.LayoutParams up = Ui.weight(this, 1f, 0);
-        up.leftMargin = Ui.dp(this, 10);
-        row3.addView(upd, up);
-        box.addView(row3, Ui.matchWrap(this, 10));
-        LinearLayout row4 = Ui.hbox(this);
-        TextView more = Ui.button(this, "🧹 Block more ads on this page", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { blockMore(); }
-        });
-        more.setTextSize(14);
-        TextView learnedBtn = Ui.button(this, "Learned sites", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { showLearned(); }
-        });
-        learnedBtn.setTextSize(14);
-        row4.addView(more, Ui.weight(this, 1.5f, 0));
-        LinearLayout.LayoutParams lp4 = Ui.weight(this, 1f, 0);
-        lp4.leftMargin = Ui.dp(this, 10);
-        row4.addView(learnedBtn, lp4);
-        box.addView(row4, Ui.matchWrap(this, 10));
+        desktopBtn.setTextSize(14);
+        desktopBtn.setTag("page:menu");
+        row2.addView(adBtn, Ui.weight(this, 1f, 0));
+        LinearLayout.LayoutParams cp = Ui.weight(this, 1f, 0);
+        cp.leftMargin = Ui.dp(this, 10);
+        row2.addView(desktopBtn, cp);
+        box.addView(row2, Ui.matchWrap(this, 10));
 
         adInfo = Ui.text(this, "", 12, Ui.DIM, false);
         adInfo.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
@@ -218,6 +179,8 @@ public class BrowserActivity extends Activity {
         TextView tip = Ui.text(this, "Tip: press Home any time and use other apps; the page keeps playing on the TV. Stop it from the TV Play notification or with “Close on TV”.\n\n"
                 + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll, L1 / R1 = back / forward, Options = open a page the blocker stopped.\n\n"
                 + "Ad blocker: stops known ad sites, pop-up windows and pages that try to send you somewhere else. If a click does nothing on a page full of ads, the ad ate that click; click again. If it blocks a page you wanted, tap “Open blocked page”.\n\n"
+                + "Third-party cookies are off, so sites embedded in pages can't follow you from site to site. If a sign-in box inside a page or an embedded video won't work, turn them on.\n\n"
+                + "While the phone is locked, the page keeps playing on the TV but can't be used (△ still plays and pauses). Unlock the phone to use it.\n\n"
                 + "Some streaming services only play in their own app or in Chrome; use “Open in Chrome instead” for those.",
                 13, Ui.SUB, false);
         tip.setPadding(Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 4), 0);
@@ -230,7 +193,18 @@ public class BrowserActivity extends Activity {
         TextView privacy = Ui.text(this, "🔒 Privacy: clear cookies, logins and browsing data ›", 13, Ui.FOCUS, false);
         privacy.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8));
         privacy.setTag("privacy:link");
-        privacy.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { PrivacyTools.clearDialog(BrowserActivity.this); } });
+        privacy.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                PrivacyTools.clearDialog(BrowserActivity.this, new Runnable() {
+                    @Override public void run() {
+                        // Stop showing what was just cleared.
+                        address.setText(Prefs.lastUrl(BrowserActivity.this));
+                        renderPages();
+                        updateStatus();
+                    }
+                });
+            }
+        });
         box.addView(privacy);
         setContentView(scroll);
     }
@@ -265,11 +239,10 @@ public class BrowserActivity extends Activity {
     private void updateStatus() {
         TvBrowserActivity b = TvBrowserActivity.current();
         Display tv = Displays.findTv(this);
-        setIfChanged(desktopBtn, "Desktop site: " + (Prefs.desktopSite(this) ? "On" : "Off"));
         boolean ad = Prefs.adBlock(this);
         // While you're typing, leave the counters alone so nothing on screen moves under your fingers.
         boolean typing = (typeBox != null && typeBox.hasFocus()) || address.hasFocus();
-        if (!typing) setIfChanged(adBtn, "🛡 Ad blocker: " + (ad ? "On" : "Off"));
+        if (!typing) setIfChanged(adBtn, "🛡  Ad blocker: " + (ad ? "On" : "Off") + " ›");
         if (!typing) setIfChanged(adInfo, !ad ? "Ads, pop-ups and forced redirects are not being blocked."
                 : String.format(java.util.Locale.US, "Blocked so far: %,d ads, pop-ups and redirects · %,d ad sites on the list (%,d learned from pages you visited)%s · %s",
                 AdBlock.blocked.get(), AdBlock.size(), AdBlock.learnedCount(), AdBlock.ready() ? "" : " (loading…)", updatedText()));
@@ -305,6 +278,66 @@ public class BrowserActivity extends Activity {
         long days = (System.currentTimeMillis() - t) / (24L * 60 * 60 * 1000);
         return "lists updated " + (days <= 0 ? "today" : days == 1 ? "yesterday" : days + " days ago")
                 + "; they only update when you tap “Update block list”";
+    }
+
+    static final String[] PAGE_OPTIONS = {"Desktop site (TV-sized layouts)", "🍪 Third-party cookies (only if a sign-in or video needs them)"};
+
+    /** Desktop site and third-party cookies as switches, plus "Open in Chrome instead". Defaults unchanged. */
+    void pageOptions() {
+        boolean[] on = {Prefs.desktopSite(this), Prefs.thirdPartyCookies(this)};
+        Ui.show(Ui.dialog(this).setTitle("Page options")
+                .setMultiChoiceItems(PAGE_OPTIONS, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w, boolean now) { applyPageOption(w, now); }
+                })
+                .setNeutralButton("Open in Chrome instead", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { openInChrome(); }
+                })
+                .setPositiveButton("Done", null));
+    }
+
+    void applyPageOption(int which, boolean now) {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (which == 0) {
+            Prefs.setDesktopSite(this, now);
+            if (b != null) b.setDesktop(now);
+        } else {
+            Prefs.setThirdPartyCookies(this, now);
+            if (b != null) b.setThirdPartyCookies(now);
+        }
+        updateStatus();
+    }
+
+    static final String AD_UPDATE = "Update block list", AD_MORE = "🧹  Block more ads on this page", AD_LEARNED = "Learned sites";
+
+    /** The ad blocker in one place: on/off, update the lists, block more on this page, learned sites. */
+    void adMenu() {
+        final boolean on = Prefs.adBlock(this);
+        final String[] items = {on ? "Turn the ad blocker off" : "Turn the ad blocker on", AD_UPDATE, AD_MORE, AD_LEARNED};
+        Ui.show(Ui.dialog(this).setTitle("🛡  Ad blocker: " + (on ? "On" : "Off"))
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (w == 0) {
+                            Prefs.setAdBlock(BrowserActivity.this, !on);
+                            TvBrowserActivity b = TvBrowserActivity.current();
+                            if (b != null) b.setAdBlock(!on);
+                            updateStatus();
+                        } else if (w == 1) updateLists();
+                        else if (w == 2) blockMore();
+                        else showLearned();
+                    }
+                })
+                .setNegativeButton("Close", null));
+    }
+
+    private void updateLists() {
+        Ui.toast(this, "Updating the block lists…");
+        AdBlock.update(this, new AdBlock.Done() {
+            @Override public void done(boolean ok, int count) {
+                Ui.toast(BrowserActivity.this, ok ? "Block list updated: " + String.format(java.util.Locale.US, "%,d", count) + " ad sites"
+                        : "Couldn't download the list. Check the internet connection.");
+                if (!isFinishing()) updateStatus();
+            }
+        });
     }
 
     private static final java.util.regex.Pattern ADDY = java.util.regex.Pattern.compile(
@@ -427,12 +460,12 @@ public class BrowserActivity extends Activity {
         gh.setTextSize(14);
         gh.setTag("cc:home");
         castBox.addView(gh, Ui.matchWrap(this, 8));
-        TextView sw = Ui.button(this, "📺  Switch TV", Ui.NORMAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { switchTv(); }
-        });
-        sw.setTextSize(14);
+        LinearLayout r3 = Ui.hbox(this);
+        TextView vid = ccButton(r3, "🎞  Switch video", new Runnable() { @Override public void run() { switchVideo(); } }, true);
+        vid.setTag("cc:video");
+        TextView sw = ccButton(r3, "📺  Switch TV", new Runnable() { @Override public void run() { switchTv(); } }, false);
         sw.setTag("cc:switch");
-        castBox.addView(sw, Ui.matchWrap(this, 8));
+        castBox.addView(r3, Ui.matchWrap(this, 8));
         castBox.setVisibility(View.GONE);
         box.addView(castBox, Ui.matchWrap(this, 10));
     }
@@ -450,8 +483,31 @@ public class BrowserActivity extends Activity {
     private void switchTv() {
         Chromecast.Session s = Chromecast.session();
         if (s == null) return;
+        if (s.youtube()) {
+            // A YouTube cast has no page-video address: start the same YouTube video on the other TV.
+            String v = s.youTubeVideo();
+            if (v == null) { Ui.toast(this, "Wait until the video plays on the TV, then switch."); return; }
+            CastUi.playYouTube(this, v, s.title, new Chromecast.YouTubeDone() {
+                @Override public void done(boolean ok, String message) { Ui.toast(BrowserActivity.this, message); updateCast(); }
+            });
+            return;
+        }
         CastUi.pick(this, new CastMedia.Found(s.url, s.type), s.title, new Runnable() {
             @Override public void run() { updateCast(); }
+        });
+    }
+
+    /** Another video or server from the page you cast from, to the same TV. */
+    private void switchVideo() {
+        Chromecast.Session s = Chromecast.session();
+        if (s != null && s.youtube()) { openYouTube(this); return; } // pick the next one on YouTube
+        final TvBrowserActivity b = TvBrowserActivity.current();
+        if (b == null || b.foundMedia().isEmpty()) {
+            Ui.toast(this, "Open the page with 📡 Chromecast (above), pick a server or video and press play, then switch here.");
+            return;
+        }
+        CastUi.chooseVideo(this, b.foundMedia(), b.titleForRemote(), new Runnable() {
+            @Override public void run() { if (b.castMode()) b.castStarted(); updateCast(); }
         });
     }
 
@@ -503,8 +559,9 @@ public class BrowserActivity extends Activity {
         CastMedia.Found f = b == null ? null : b.bestMedia();
         if (f != null) {
             final TvBrowserActivity page = b;
-            CastUi.pick(this, f, b.titleForRemote(), new Runnable() {
-                @Override public void run() { if (page.castMode()) page.finish(); updateCast(); }
+            // Casting already: straight to the same TV. The page stays open, so another server or video is one tap away.
+            CastUi.sendVideo(this, f, b.titleForRemote(), new Runnable() {
+                @Override public void run() { if (page.castMode()) page.castStarted(); updateCast(); }
             });
             return;
         }
@@ -585,6 +642,42 @@ public class BrowserActivity extends Activity {
         if (GameLauncher.startOnTv(this, i, tv, false) == GameLauncher.ON_PHONE) {
             Ui.toast(this, "It opened on the phone. In DeX, use the window's menu to move it to the TV.");
         }
+    }
+
+    /** The page you're on: the one open on the TV (or on the phone for Chromecast), else what's in the address box. */
+    String currentLink() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        String u = b == null ? null : b.urlForRemote();
+        if (u != null && (u.startsWith("https://") || u.startsWith("http://"))) return u;
+        return TvBrowserActivity.normalize(address.getText().toString());
+    }
+
+    /** Links that look like they carry a sign-in or a key: the clipboard preview hides them (Android 13+). */
+    static boolean looksPrivate(String url) {
+        String u = url.toLowerCase(java.util.Locale.ROOT);
+        return u.matches("^https?://[^/]*@.*") || u.matches(".*[?&#](token|access_token|id_token|code|key|apikey|api_key|auth|sig|signature|session|sid|password|pass)=.*");
+    }
+
+    void copyLink() {
+        String u = currentLink();
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        if (u == null || cm == null) { Ui.toast(this, "Open a page first, then copy its link."); return; }
+        ClipData clip = ClipData.newPlainText("TV Play link", u);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && looksPrivate(u)) {
+            android.os.PersistableBundle extra = new android.os.PersistableBundle();
+            extra.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extra);
+        }
+        cm.setPrimaryClip(clip);
+        // Android 13+ shows its own "Copied" confirmation.
+        if (android.os.Build.VERSION.SDK_INT < 33) Ui.toast(this, "Link copied: " + u);
+    }
+
+    void shareLink() {
+        String u = currentLink();
+        if (u == null) { Ui.toast(this, "Open a page first, then share its link."); return; }
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u);
+        try { startActivity(Intent.createChooser(send, "Share link")); } catch (RuntimeException e) { copyLink(); }
     }
 
     private void paste() {
@@ -692,10 +785,14 @@ public class BrowserActivity extends Activity {
      */
     void applyMask(boolean mask) {
         if (typeBox == null || mask == maskedNow) return;
+        boolean wasMasked = maskedNow;
         maskedNow = mask;
-        int sel = typeBox.getSelectionEnd();
         boolean live = typingLive;
         typingLive = false; // changing how the box looks must not send anything to the TV
+        // What was typed while hidden stays hidden: it's cleared from the phone box (the TV page keeps it), never
+        // shown in clear once the next, ordinary field is selected.
+        if (wasMasked && !mask) forgetTyped();
+        int sel = typeBox.getSelectionEnd();
         typeBox.setInputType(InputType.TYPE_CLASS_TEXT
                 | (mask ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -704,8 +801,28 @@ public class BrowserActivity extends Activity {
         typingLive = live;
         if (mask) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Android 12+: no other app's windows (a fake keyboard, say) may draw over this screen while a password is typed.
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try { getWindow().setHideOverlayWindows(mask); } catch (SecurityException ignored) {}
+        }
         if (maskNote != null) maskNote.setVisibility(mask ? View.VISIBLE : View.GONE);
         if (hideBtn != null) hideBtn.setText(hideTyping ? "🔓 Show typing" : "🔒 Hide typing");
+    }
+
+    /** Empties the phone's typing box without touching what's already in the TV page's field. */
+    private void forgetTyped() {
+        boolean live = typingLive;
+        typingLive = false;
+        typeBox.setText("");
+        sentText = "";
+        typingLive = live;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Leaving this screen: a hidden password doesn't stay in the box (or in the screen's saved state).
+        if (maskedNow && typeBox != null) forgetTyped();
     }
 
     boolean typingMasked() { return maskedNow; }

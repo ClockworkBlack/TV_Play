@@ -96,6 +96,13 @@ final class Prefs {
     static boolean desktopSite(Context c) { return sp(c).getBoolean("o.desktop", true); }
     static void setDesktopSite(Context c, boolean v) { sp(c).edit().putBoolean("o.desktop", v).apply(); }
 
+    /**
+     * Third-party cookies in the TV Browser. Off by default (Android WebView's own default, and what privacy-minded
+     * browsers do): sites embedded in a page can't follow you from site to site. On only if a sign-in or video needs it.
+     */
+    static boolean thirdPartyCookies(Context c) { return sp(c).getBoolean("o.3pcookies", false); }
+    static void setThirdPartyCookies(Context c, boolean v) { sp(c).edit().putBoolean("o.3pcookies", v).apply(); }
+
     static String lastUrl(Context c) { return sp(c).getString("o.url", ""); }
     static void setLastUrl(Context c, String u) { sp(c).edit().putString("o.url", u).apply(); }
 

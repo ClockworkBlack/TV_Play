@@ -71,8 +71,8 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-51 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
+66 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 
@@ -84,21 +84,29 @@ Screenshots go to `tests/build/pics`.
 | Network / Wi-Fi state, multicast | Finding Chromecast TVs on your Wi-Fi |
 | Foreground service, notifications | Keeps a game/page/cast running and controllable while you use other apps |
 | Vibrate | Controller rumble test |
-| Accessibility (optional, you turn it on) | Controller Guard: sees game-controller button presses (not keyboard typing) during a TV session to send them back to the game |
+| Hide overlay windows (Android 12+, no prompt) | Other apps can't draw over the browser remote (a fake keyboard, say) while you type a password |
+| Accessibility (optional, you turn it on) | Controller Guard: during a TV session Android passes key presses through it; it acts only on game-controller buttons (typing is ignored, never read or kept) to send them back to the game |
 
 TV Play can also see which installed apps have a launcher icon, to offer them in **+ Add app**.
 
 TV Play has no accounts, analytics, ads or trackers, and sends nothing to the developer. It never goes online on its
 own: it only connects when you use a feature: the pages you open (with the system WebView's Google Safe Browsing
-checks), looking for Chromecast TVs on your Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
-your TV when you use YouTube on the TV, and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and
-HaGeZi) when you tap **Update block list**.
+checks), Google Search when what you type in the TV Browser isn't a web address, looking for Chromecast TVs on your
+Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
+your TV when you use YouTube on the TV (with a random remote id that is new each time TV Play starts, never saved),
+and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**
+(with a generic User-Agent, not your phone's model).
+
+In the TV Browser, third-party cookies are off unless you turn them on (**🍪 Third-party cookies** in the browser
+remote), and a blocked pop-up's ad site is never contacted. While the phone is locked, a page on the TV keeps playing
+but can't be used until you unlock (△ still plays and pauses).
 
 Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it
 (cookies and logins, site data, cache and history, saved lists, the last Chromecast TV). When a TV page's password box is
 selected, what you type on the phone is hidden and the keyboard doesn't learn it; **Hide typing** does the same by hand.
 
-Security: reviewed against all 24 OWASP MASVS v2.1 controls; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
+Security: reviewed against all 24 OWASP MASVS v2.1 controls. 2.9 re-checked every earlier claim against the code and
+fixed what didn't hold; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
 
 ## Project layout
 

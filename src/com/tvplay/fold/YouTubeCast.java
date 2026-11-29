@@ -130,12 +130,20 @@ final class YouTubeCast {
         post(base + "/api/lounge/bc/bind", q, form(data), l.token);
     }
 
-    /** A random id for this phone as a YouTube remote (shown nowhere; not linked to you or the phone). */
-    private static String remoteId(Context c) {
-        String id = Prefs.sp(c).getString("yt.id", null);
+    /** Where 2.7 and 2.8 kept a permanent remote id; removed so it can't follow the phone around. */
+    static final String OLD_ID_PREF = "yt.id";
+    private static volatile String sessionRemoteId;
+
+    /**
+     * A random id for TV Play as a YouTube remote. New each time TV Play starts and never saved: a saved one would let
+     * YouTube recognise this phone across every cast, forever (it isn't cleared with your data, either).
+     */
+    static String remoteId(Context c) {
+        if (Prefs.sp(c).contains(OLD_ID_PREF)) Prefs.sp(c).edit().remove(OLD_ID_PREF).apply();
+        String id = sessionRemoteId;
         if (id == null) {
             id = java.util.UUID.randomUUID().toString();
-            Prefs.sp(c).edit().putString("yt.id", id).apply();
+            sessionRemoteId = id;
         }
         return id;
     }

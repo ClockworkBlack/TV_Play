@@ -172,6 +172,10 @@ public class TvPlayService extends Service {
         else if (Displays.findTv(this) != null) text = "TV connected. Ready when you are.";
         else text = "Waiting for the TV";
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : legacyBuilder();
+        // On a locked phone set to hide sensitive content, show this instead of page / video names.
+        Notification.Builder pub = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : legacyBuilder();
+        pub.setSmallIcon(R.drawable.ic_tile).setContentTitle("TV Play is running").setContentText("Something is playing on the TV");
+        nb.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(pub.build());
         nb.setSmallIcon(R.drawable.ic_tile)
                 .setContentTitle("TV Play is running")
                 .setContentText(text)

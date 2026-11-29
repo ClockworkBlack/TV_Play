@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Encrypted connections only, and only certificates from the system's trusted list
+     (certificates a user or a device-management profile installs are not trusted).
+     The TV Browser follows this too. Chromecast uses its own local TLS socket (see SECURITY.md). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

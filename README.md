@@ -64,7 +64,10 @@ the Chromecast protocol (against a fake TV), the UI, and the security fixes. Scr
 
 TV Play has no accounts, analytics, ads or trackers. The only network requests it makes on its own are the blocklist
 updates (every few days) from GitHub (StevenBlack/hosts and HaGeZi). Everything else is what you browse or cast.
-Settings stay on the phone and are excluded from cloud backup. See [SECURITY.md](SECURITY.md).
+Settings stay on the phone and are excluded from cloud backup. **Tools → Privacy & data** shows what's kept and
+clears it (cookies and logins, site data, history, saved lists). Passwords typed from the phone are hidden as you type.
+
+Security: reviewed against all 24 OWASP MASVS v2.1 controls; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
 
 ## Project layout
 

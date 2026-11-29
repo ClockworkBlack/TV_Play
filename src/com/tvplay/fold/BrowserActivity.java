@@ -19,6 +19,7 @@ import android.view.Display;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -45,7 +46,13 @@ public class BrowserActivity extends Activity {
     };
 
     private final Runnable poll = new Runnable() {
-        @Override public void run() { updateStatus(); updateCast(); h.postDelayed(this, 1500); }
+        @Override public void run() {
+            updateStatus();
+            updateCast();
+            checkTypingPrivacy();
+            // Check often while you're typing, so a password field is hidden before the first letters.
+            h.postDelayed(this, typeBox != null && typeBox.hasFocus() ? 400 : 1500);
+        }
     };
 
     @Override
@@ -76,7 +83,8 @@ public class BrowserActivity extends Activity {
         address.setHintTextColor(Ui.DIM);
         address.setTextColor(Ui.TEXT);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        // Incognito keyboard: don't learn addresses into the keyboard's suggestions.
+        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         address.setBackground(Ui.round(this, Ui.CARD_HI, 14, Ui.STROKE, 1));
         address.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
         address.setText(Prefs.lastUrl(this));
@@ -214,6 +222,11 @@ public class BrowserActivity extends Activity {
         credits.setTag("credits:link");
         credits.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Credits.show(BrowserActivity.this); } });
         box.addView(credits);
+        TextView privacy = Ui.text(this, "🔒 Privacy: clear cookies, logins and browsing data ›", 13, Ui.FOCUS, false);
+        privacy.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8));
+        privacy.setTag("privacy:link");
+        privacy.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { PrivacyTools.clearDialog(BrowserActivity.this); } });
+        box.addView(privacy);
         setContentView(scroll);
     }
 
@@ -555,7 +568,12 @@ public class BrowserActivity extends Activity {
         typeBox.setHintTextColor(Ui.DIM);
         typeBox.setTextColor(Ui.TEXT);
         typeBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        // What you type here can be a password for a site: the keyboard must not learn it.
+        typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        typeBox.setTag("type:box");
+        typeBox.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean has) { if (has) checkTypingPrivacy(); }
+        });
         typeBox.setBackground(Ui.round(this, Ui.CARD_HI, 14, Ui.STROKE, 1));
         typeBox.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
         typeBox.addTextChangedListener(new android.text.TextWatcher() {
@@ -567,6 +585,11 @@ public class BrowserActivity extends Activity {
             @Override public boolean onEditorAction(TextView v, int id, KeyEvent e) { enter(); return true; }
         });
         remoteBox.addView(typeBox, Ui.matchWrap(this, 4));
+        maskNote = Ui.text(this, "🔒 Password field: letters are hidden, the keyboard won't remember them, and screenshots of this screen are blocked.", 12, Ui.SUB, false);
+        maskNote.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), 0);
+        maskNote.setVisibility(View.GONE);
+        maskNote.setTag("type:masknote");
+        remoteBox.addView(maskNote);
         LinearLayout row = Ui.hbox(this);
         TextView find = remoteButton("🔍 Find search box", new Act() { public void run(TvBrowserActivity t) { t.focusSearch(); } });
         TextView del = remoteButton("⌫ Delete", new Act() { public void run(TvBrowserActivity t) { t.typeBackspace(1); } });
@@ -581,7 +604,60 @@ public class BrowserActivity extends Activity {
         p3.leftMargin = Ui.dp(this, 8);
         row.addView(ent, p3);
         remoteBox.addView(row, Ui.matchWrap(this, 8));
+        hideBtn = Ui.button(this, "🔒 Hide typing", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                hideTyping = !hideTyping;
+                TvBrowserActivity b = TvBrowserActivity.current();
+                boolean want = hideTyping || (b != null && !b.castMode() && b.passwordFocused());
+                maskedNow = !want; // so applyMask refreshes the button label too
+                applyMask(want);
+            }
+        });
+        hideBtn.setTextSize(13);
+        hideBtn.setTag("type:hide");
+        remoteBox.addView(hideBtn, Ui.matchWrap(this, 6));
     }
+
+    // ------------------------------------------------------------------ typing privacy
+
+    private boolean hideTyping;   // "Hide what I type" switched on by you
+    private boolean maskedNow;
+    private TextView hideBtn, maskNote;
+
+    private void checkTypingPrivacy() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (b == null || b.castMode()) { applyMask(hideTyping); return; }
+        b.checkPasswordFocus(new Runnable() {
+            @Override public void run() {
+                TvBrowserActivity now = TvBrowserActivity.current();
+                if (!isFinishing()) applyMask(hideTyping || (now != null && now.passwordFocused()));
+            }
+        });
+    }
+
+    /**
+     * Password field on the TV page (or "Hide" on): show dots instead of letters, keep the keyboard from
+     * learning it, and keep the phone screen out of screenshots and the recent-apps preview.
+     */
+    void applyMask(boolean mask) {
+        if (typeBox == null || mask == maskedNow) return;
+        maskedNow = mask;
+        int sel = typeBox.getSelectionEnd();
+        boolean live = typingLive;
+        typingLive = false; // changing how the box looks must not send anything to the TV
+        typeBox.setInputType(InputType.TYPE_CLASS_TEXT
+                | (mask ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        typeBox.setHint(mask ? "Password: hidden as you type" : "Type here…");
+        if (sel >= 0 && sel <= typeBox.length()) typeBox.setSelection(sel);
+        typingLive = live;
+        if (mask) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (maskNote != null) maskNote.setVisibility(mask ? View.VISIBLE : View.GONE);
+        if (hideBtn != null) hideBtn.setText(hideTyping ? "🔓 Show typing" : "🔒 Hide typing");
+    }
+
+    boolean typingMasked() { return maskedNow; }
 
     /** Sends only what changed since last time: deleted letters as Backspace, new ones as keystrokes. */
     private void sendDiff(String now) {

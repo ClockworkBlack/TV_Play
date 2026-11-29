@@ -1003,6 +1003,9 @@ public class MainActivity extends Activity {
         t.add(tool("tool:setup", "🛠  Setup & fixes", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, SetupActivity.class)); }
         }));
+        t.add(tool("tool:privacy", "🔒  Privacy & data", new View.OnClickListener() {
+            @Override public void onClick(View v) { PrivacyTools.show(MainActivity.this); }
+        }));
         t.add(tool("tool:credits", "ⓘ  Credits & licenses", new View.OnClickListener() {
             @Override public void onClick(View v) { Credits.show(MainActivity.this); }
         }));

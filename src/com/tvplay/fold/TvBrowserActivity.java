@@ -155,7 +155,8 @@ public class TvBrowserActivity extends Activity {
         ws.setSupportZoom(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // HTTPS pages only load HTTPS parts (plain-HTTP traffic is off app-wide in network_security_config.xml).
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // Web pages never need the phone's files.
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
@@ -473,6 +474,38 @@ public class TvBrowserActivity extends Activity {
                 // The TV streams it by itself now: close the page so it doesn't play twice.
                 Ui.toast(TvBrowserActivity.this, "Playing on the TV. Your phone is free: control it from the TV Play notification or Browser remote.");
                 finish();
+            }
+        });
+    }
+
+    /** For "Clear data": empties this page's cache and back/forward history. */
+    void clearCacheAndHistory() {
+        if (web == null) return;
+        web.clearCache(true);
+        web.clearHistory();
+        web.clearFormData();
+    }
+
+    // ------------------------------------------------------------------ password fields
+
+    private volatile boolean passwordFocused;
+
+    /** True if the box focused on the TV page is a password field (as of the last check). */
+    boolean passwordFocused() { return passwordFocused; }
+
+    /** Finds the focused field, following same-site frames; cross-site frames can't be looked into (reported as "x"). */
+    static final String PASSWORD_JS = "(function(){try{var e=document.activeElement;"
+            + "for(var i=0;i<5&&e&&(e.tagName==='IFRAME'||e.tagName==='FRAME');i++){try{e=e.contentDocument.activeElement}catch(x){return 'x'}}"
+            + "if(!e||e.tagName!=='INPUT')return 'n';var t=(e.type||'').toLowerCase(),a=(e.autocomplete||'').toLowerCase();"
+            + "return (t==='password'||a.indexOf('password')>=0||a==='one-time-code')?'p':'n'}catch(x){return 'n'}})()";
+
+    /** Checks the page's focused field; [after] runs on the main thread once known. */
+    void checkPasswordFocus(final Runnable after) {
+        if (web == null) return;
+        web.evaluateJavascript(PASSWORD_JS, new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String v) {
+                passwordFocused = v != null && v.contains("p");
+                if (after != null) after.run();
             }
         });
     }

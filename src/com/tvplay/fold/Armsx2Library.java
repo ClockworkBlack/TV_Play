@@ -27,6 +27,8 @@ final class Armsx2Library {
     }
 
     /** Blocking IPC into ARMSX2; call off the main thread. */
+    static final int MAX_GAMES = 500;
+
     static Result query(Context c, String pkg) {
         Result r = new Result();
         r.pkg = pkg;
@@ -42,10 +44,14 @@ final class Armsx2Library {
                 return r;
             }
             int iu = cur.getColumnIndex("uri"), it = cur.getColumnIndex("title");
-            while (cur.moveToNext()) {
+            // Data from another app: take a sane amount, and only file/content locations.
+            while (cur.moveToNext() && r.games.size() < MAX_GAMES) {
                 String uri = iu >= 0 ? cur.getString(iu) : null;
-                if (uri == null || uri.isEmpty()) continue;
+                if (uri == null || uri.isEmpty() || uri.length() > 4096) continue;
+                String scheme = Uri.parse(uri).getScheme();
+                if (scheme != null && !"content".equals(scheme) && !"file".equals(scheme)) continue;
                 String title = it >= 0 ? cur.getString(it) : null;
+                if (title != null && title.length() > 200) title = title.substring(0, 200);
                 Prefs.Game g = new Prefs.Game();
                 g.id = "lib:" + uri;
                 g.title = title != null && !title.trim().isEmpty() ? title.trim() : cleanTitle(Uri.parse(uri).getLastPathSegment());

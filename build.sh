@@ -87,7 +87,7 @@ fi
 export TVPLAY_SIGN_STOREPASS="$STOREPASS" TVPLAY_SIGN_KEYPASS="$KEYPASS"
 "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$ALIAS" \
   --ks-pass env:TVPLAY_SIGN_STOREPASS --key-pass env:TVPLAY_SIGN_KEYPASS \
-  --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+  --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT/TVPlay.apk" "$OUT/aligned.apk"
 unset TVPLAY_SIGN_STOREPASS TVPLAY_SIGN_KEYPASS
 "$BT/apksigner" verify "$OUT/TVPlay.apk"

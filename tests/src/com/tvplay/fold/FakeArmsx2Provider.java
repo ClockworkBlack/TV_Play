@@ -10,6 +10,8 @@ import android.os.Bundle;
 /** Mimics ARMSX2's RecentGamesContentProvider (same columns and "access denied" extras). */
 public class FakeArmsx2Provider extends ContentProvider {
     static boolean granted = false;
+    /** Behave like a hostile or buggy app: odd locations, huge titles, far too many rows. */
+    static boolean hostile = false;
 
     @Override public boolean onCreate() { return true; }
 
@@ -21,6 +23,14 @@ public class FakeArmsx2Provider extends ContentProvider {
             b.putBoolean("com.armsx2.extra.RECENT_GAMES_ACCESS_DENIED", true);
             b.putBoolean("com.armsx2.extra.RECENT_GAMES_CONSENT_DECLINED", false);
             c.setExtras(b);
+            return c;
+        }
+        if (hostile) {
+            c.addRow(new Object[]{"javascript:alert(1)", "Script", "", "", "PS2", null});
+            c.addRow(new Object[]{"https://evil.example/x.iso", "Web", "", "", "PS2", null});
+            c.addRow(new Object[]{"content://ok/" + new String(new char[5000]).replace('\0', 'a'), "Too long", "", "", "PS2", null});
+            c.addRow(new Object[]{"content://ok/long-title.iso", new String(new char[5000]).replace('\0', 'T'), "", "", "PS2", null});
+            for (int i = 0; i < 2000; i++) c.addRow(new Object[]{"content://ok/game" + i + ".iso", "Game " + i, "", "", "PS2", null});
             return c;
         }
         c.addRow(new Object[]{"content://com.android.externalstorage.documents/tree/primary%3APS2/document/primary%3APS2%2FStreet%20Racer%203.chd",

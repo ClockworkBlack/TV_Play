@@ -269,6 +269,24 @@ public class RelayTest {
         assertEquals(String.valueOf(40 * 188), ((Map<String, String>) r[2]).get("content-length"));
     }
 
+    @Test public void disguisesWhoseSizesDontAddUp_stillFound_evenInPartOfAPiece() {
+        // A "PNG" whose chunk lengths run past the data (as on some servers), video after 16 KB, piece cut short.
+        byte[] b = new byte[16537 + 50 * 188];
+        b[0] = (byte) 0x89; b[1] = 'P'; b[2] = 'N'; b[3] = 'G'; b[4] = 0x0D; b[5] = 0x0A; b[6] = 0x1A; b[7] = 0x0A;
+        b[8] = 0x7F; b[9] = 0; b[10] = 0; b[11] = 0; // a first chunk "longer" than the whole piece
+        for (int i = 0; i < 50; i++) b[16537 + i * 188] = 0x47;
+        assertEquals(16537, StreamProbe.payloadStart(b, false));
+        assertArrayEquals(new int[]{16537, 1}, StreamProbe.disguiseOf(b, false));
+        // A WebP whose declared size ends just past where the video starts.
+        byte[] w = new byte[33 + 20 * 188];
+        System.arraycopy("RIFF".getBytes(StandardCharsets.ISO_8859_1), 0, w, 0, 4);
+        w[4] = 25;
+        System.arraycopy("WEBPVP8 ".getBytes(StandardCharsets.ISO_8859_1), 0, w, 8, 8);
+        for (int i = 0; i < 20; i++) w[33 + i * 188] = 0x47;
+        assertEquals(33, StreamProbe.payloadStart(w, true));
+        assertEquals(0, StreamProbe.disguiseOf(w, true)[1]);
+    }
+
     @Test public void findsTheVideoBehindADisguise() {
         byte[] deep = pngThenTs(50000, 10);
         int at = StreamProbe.payloadStart(deep, true);

@@ -256,8 +256,9 @@ final class Servers {
                 boolean own = s.label.equals(t.initialOf) && t.initialStream != null;
                 // The server already in use doesn't reload when clicked: its video is the one playing at the start.
                 if (own && now - switchedAt >= INITIAL_WAIT_MS && (seen == null || seen.equals(t.previousStream))) seen = t.initialStream;
-                // A playlist still reloading from the server before isn't this server's video; wait for a new one.
-                else if (seen != null && seen.equals(t.previousStream) && now - switchedAt < WAIT_MS) seen = null;
+                // A playlist still reloading from the server before isn't this server's video (its player keeps
+                // refreshing it after the switch): never count it for this one.
+                else if (seen != null && seen.equals(t.previousStream)) seen = null;
                 final String url = seen;
                 if (url == null && now - switchedAt < WAIT_MS) { h.postDelayed(this, POLL_MS); return; }
                 // Its frames are still loading (a slow connection, a long chain of embeds): a little longer.

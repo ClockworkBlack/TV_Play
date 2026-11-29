@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.4.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.4.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.5.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.5.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -163,7 +163,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-125 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+126 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

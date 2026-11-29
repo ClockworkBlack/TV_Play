@@ -610,7 +610,9 @@ final class StreamProbe {
     /** Video right at [end] (or a TS stream within the next 4 KB): its offset; else -1. */
     private static int locate(byte[] b, int end) {
         if (formatAt(b, end) != null) return end;
-        return tsStart(b, end, 4096, 3);
+        // Image sizes in these disguises aren't always exact: look a little before the end too.
+        int from = Math.max(0, end - 256);
+        return tsStart(b, from, 4096 + (end - from), 3);
     }
 
     /**
@@ -625,7 +627,14 @@ final class StreamProbe {
             // A PNG is a row of chunks (length, type, data, checksum) ending with IEND: the video comes after.
             long off = 8;
             while (true) {
-                if (off + 8 > b.length) { if (!complete) return NEED_MORE; break; }
+                if (off + 8 > b.length) {
+                    // The chunks run past what we have: either a fake PNG (lengths that don't add up) or more is
+                    // needed. Video that already lines up in what we have settles it.
+                    int ts = tsStart(b, 0, b.length, 4);
+                    if (ts > 0) return ts;
+                    if (!complete) return NEED_MORE;
+                    break;
+                }
                 int i = (int) off;
                 long len = (b[i] & 0xFFL) << 24 | (b[i + 1] & 0xFFL) << 16 | (b[i + 2] & 0xFFL) << 8 | (b[i + 3] & 0xFFL);
                 boolean iend = b[i + 4] == 'I' && b[i + 5] == 'E' && b[i + 6] == 'N' && b[i + 7] == 'D';
@@ -753,6 +762,7 @@ final class StreamProbe {
                         in.hidden = d[1] == 1 && m.keyMethod == null;
                         if (in.format == null && d[0] > 0) in.format = formatAt(seg.body, d[0]);
                         if (in.format == null) in.format = sniffFormat(seg.body);
+                        if (in.format == null && m.keyMethod == null && tsStart(seg.body, 0, seg.body.length, 4) >= 0) in.format = "ts";
                         in.pieces = describePiece(seg.body, seg.contentType);
                         if (seg.issuer != null && !seg.issuer.equals(in.issuer)) in.issuer = in.issuer + " / pieces: " + seg.issuer;
                     } catch (IOException e) {

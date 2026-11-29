@@ -89,6 +89,7 @@ public class WatchActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        TvLog.init(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setTitle("Watch on phone");
         LinearLayout root = Ui.vbox(this);
@@ -327,6 +328,7 @@ public class WatchActivity extends Activity {
 
     /** The built-in player gave up: try the browser player, which plays streams the way websites do. */
     void nativeFailed(String url) {
+        TvLog.w("watch", "built-in player failed for " + TvLog.url(url));
         h.removeCallbacks(nativeWatchdog);
         if (isFinishing() || !url.equals(showing) || player != 1) return;
         Chromecast.Session s = Chromecast.session();
@@ -444,6 +446,7 @@ public class WatchActivity extends Activity {
             clearStage();
             showing = null;
             player = 0;
+            TvLog.w("watch", "browser player: " + r);
             cantPlay("This stream won't play outside the site's own page.");
         }
     }

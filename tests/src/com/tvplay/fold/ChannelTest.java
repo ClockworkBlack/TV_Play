@@ -74,7 +74,7 @@ public class ChannelTest {
         assertEquals(Prefs.MAX_CHANNELS, Prefs.pages(app).size());
     }
 
-    @Test public void remote_addChannelFromClipboard_thenOneTapOpensIt() {
+    @Test public void remote_addChannelFromClipboard_thenOneTapOpensIt() throws Exception {
         ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
         BrowserActivity r = rc.get();
         View root = r.getWindow().getDecorView();
@@ -101,26 +101,42 @@ public class ChannelTest {
         Intent i = shadowOf(r).getNextStartedActivity();
         assertFalse("nothing to cast to", i.getBooleanExtra(TvBrowserActivity.EXTRA_AUTOCAST, true));
 
-        // Set to a Chromecast TV: one tap opens it with no questions and casts it by itself.
-        Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", 8009, null));
+        // Set to a Chromecast TV: one tap changes the TV's channel directly. The website never shows: a hidden
+        // page finds the video and its address goes straight to the TV.
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        try { tv.start(); } catch (Exception e) { throw new RuntimeException(e); }
+        Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null));
         rc.pause().resume();
         assertTrue(((TextView) root.findViewWithTag("ch:target")).getText().toString().contains("Den TV"));
         android.app.Dialog before = ShadowDialog.getLatestDialog();
         root.findViewWithTag("ch:1").performClick();
         assertSame("no dialog in the way", before, ShadowDialog.getLatestDialog());
-        i = shadowOf(r).getNextStartedActivity();
-        assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_AUTOCAST, false));
-        assertEquals(TvBrowserActivity.class.getName(), i.getComponent().getClassName());
-        assertEquals("https://streams.example/watch/1", i.getStringExtra(TvBrowserActivity.EXTRA_URL));
-        assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_CHANNEL, false));
-        assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_CAST, false));
+        assertNull("the website isn't opened", shadowOf(r).getNextStartedActivity());
+        TextView status = (TextView) root.findViewWithTag("ch:status");
+        assertEquals(View.VISIBLE, status.getVisibility());
+        assertTrue(status.getText().toString(), status.getText().toString().contains("CH 1"));
+        assertTrue(r.finder.busy());
+        assertNotNull("hidden page loading it", r.finder.web);
+        assertEquals("https://streams.example/watch/1", shadowOf(r.finder.web).getLastLoadedUrl());
+        r.finder.sawMedia(new CastMedia.Found("https://cdn.example/game.m3u8", CastMedia.HLS));
+        ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+        try {
+            assertEquals("https://cdn.example/game.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+        } catch (Exception e) { throw new RuntimeException(e); }
+        assertEquals("Den TV", Chromecast.session().device.name);
+        assertEquals("https://streams.example/watch/1", Chromecast.session().pageUrl);
+        assertFalse(r.finder.busy());
+        assertNull("hidden page gone", r.finder.web);
+        assertEquals(View.GONE, status.getVisibility());
 
         // Hold a tile: rename, move, copy, remove.
         ch1 = root.findViewWithTag("ch:1");
         ch1.performLongClick();
         AlertDialog m = (AlertDialog) ShadowDialog.getLatestDialog();
-        assertTrue(m.getListView().getAdapter().getItem(5).toString().contains("Remove"));
-        shadowOf(m).clickOnItem(5);
+        assertTrue(m.getListView().getAdapter().getItem(1).toString().contains("Start on server"));
+        assertTrue(m.getListView().getAdapter().getItem(2).toString().contains("Test this channel's servers"));
+        assertTrue(m.getListView().getAdapter().getItem(8).toString().contains("Remove"));
+        shadowOf(m).clickOnItem(8);
         ShadowLooper.idleMainLooper();
         assertNull(root.findViewWithTag("ch:1"));
         assertTrue(Prefs.pages(app).isEmpty());

@@ -66,6 +66,8 @@ public class TvBrowserActivity extends Activity {
     static final String EXTRA_CHANNEL = "com.tvplay.fold.CHANNEL";
     /** With EXTRA_CHANNEL: when nothing is casting yet, cast the channel's video to the channels' Chromecast TV by itself. */
     static final String EXTRA_AUTOCAST = "com.tvplay.fold.AUTOCAST";
+    /** "Open the page": just browse here. The TV is left alone (no following, no switching). */
+    static final String EXTRA_BROWSE = "com.tvplay.fold.BROWSE";
     static final String YOUTUBE_HOME = "https://m.youtube.com/";
 
     /** Told when the browser was sent to the TV but Android put it on the phone. */
@@ -153,6 +155,7 @@ public class TvBrowserActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        TvLog.init(this);
         if (GameLauncher.landedOnPhone(this) && !getIntent().getBooleanExtra(EXTRA_ON_PHONE, false)) {
             // Mirroring: there's no separate TV screen. Don't take over the phone; let the remote explain.
             finish();
@@ -485,6 +488,7 @@ public class TvBrowserActivity extends Activity {
         if (saved != null) web.restoreState(saved);
         else if (url != null) load(url);
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(getIntent().getBooleanExtra(EXTRA_WATCH, false));
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_BROWSE, false)) browseOnly();
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CHANNEL, false)) {
             if (url != null) pageUrl = url;
             armChannelSwitch(getIntent().getBooleanExtra(EXTRA_AUTOCAST, false));
@@ -500,10 +504,24 @@ public class TvBrowserActivity extends Activity {
         // Don't restart a page that's already open (e.g. tapping Chromecast again while it plays).
         if (url != null && web != null && !url.equals(web.getUrl())) load(url);
         if (intent.getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(intent.getBooleanExtra(EXTRA_WATCH, false));
+        if (intent.getBooleanExtra(EXTRA_BROWSE, false)) browseOnly();
         if (intent.getBooleanExtra(EXTRA_CHANNEL, false)) {
             if (url != null) pageUrl = url;
             armChannelSwitch(intent.getBooleanExtra(EXTRA_AUTOCAST, false));
         }
+    }
+
+    /** A page you opened to browse: the TV keeps what it plays; this page is an ordinary page (sound too). */
+    void browseOnly() {
+        castMode = true; // the blue bar stays, for when you do want to send something
+        channelAutoUntil = 0;
+        autoCastTv = null;
+        pageCasting = false;
+        ytCasting = false;
+        h.removeCallbacks(quietPhone);
+        h.removeCallbacks(pausePhone);
+        h.removeCallbacks(autoPlay);
+        updateCastBar();
     }
 
     /** Back on the page a cast came from: keep the phone's copy of its video muted (YouTube: paused) while the TV plays. */
@@ -825,11 +843,13 @@ public class TvBrowserActivity extends Activity {
             if (d == null || Chromecast.active()) return;
             channelAutoUntil = 0;
             autoCastTv = null;
+            TvLog.i("channel", "auto-cast to " + d.name + ": " + TvLog.url(f.url));
             CastUi.start(this, d, f, titleForRemote());
             castStarted();
             return;
         }
         if (f.url.equals(s.url)) return;
+        TvLog.i("channel", "TV follows to " + TvLog.url(f.url));
         channelAutoUntil = 0;
         CastUi.sendVideo(this, f, titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
     }
@@ -858,6 +878,7 @@ public class TvBrowserActivity extends Activity {
             web.evaluateJavascript(PLAY_JS, new android.webkit.ValueCallback<String>() {
                 @Override public void onReceiveValue(String r) { tapPlayer(r); }
             });
+            TvLog.i("autoplay", "try " + (autoPlayTry + 1) + " on " + TvLog.url(pageUrl));
             if (++autoPlayTry < AUTOPLAY_AT.length) h.postDelayed(this, AUTOPLAY_AT[autoPlayTry] - AUTOPLAY_AT[autoPlayTry - 1]);
         }
     };
@@ -899,54 +920,41 @@ public class TvBrowserActivity extends Activity {
         }, 60);
     }
 
-    // ------------------------------------------------------------------ servers
+    // ------------------------------------------------------------------ servers (shared code: Servers)
 
     /** The page's server buttons ("Server 1", "Mirror 2", …), in page order. */
     final List<String> servers = new ArrayList<>();
+    final List<Servers.Server> serverList = new ArrayList<>();
     /** The server you (or TV Play) picked last on this page. */
     String currentServer;
     boolean testing;
-
-    static final String SERVERS_JS = "(function(){var re=/^(server|srv|mirror|source|link|stream|player|option|backup|alt|feed|channel|hd|sd|fhd)\\s*[#:\\-]?\\s*\\d{0,2}$/i;"
-            + "var out=[],seen={},els=document.querySelectorAll('button,a,li,span,div,[role=button]');"
-            + "for(var i=0;i<els.length&&out.length<12;i++){var e=els[i];if(e.children.length>2)continue;"
-            + "var t=(e.innerText||e.textContent||'').trim().replace(/\\s+/g,' ');if(!t||t.length>20||!re.test(t))continue;"
-            + "var r=e.getBoundingClientRect();if(r.width<8||r.height<8)continue;var k=t.toLowerCase();if(seen[k])continue;seen[k]=1;"
-            + "e.setAttribute('data-tvp-srv',t);out.push(t);}return JSON.stringify(out);})()";
-
-    static String clickServerJs(String label) {
-        String q = org.json.JSONObject.quote(label);
-        return "(function(){var l=" + q + ",es=document.querySelectorAll('[data-tvp-srv]'),e=null;"
-                + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l){e=es[i];break;}"
-                + "if(!e)return 'gone';e.scrollIntoView({block:'center'});e.click();return 'ok';})()";
-    }
+    Servers.Test serverTest;
 
     /** Looks for server buttons a few times while the page and its player load. */
     private final Runnable findServers = new Runnable() {
         @Override public void run() {
             if (web == null || isFinishing() || !castMode) return;
-            web.evaluateJavascript(SERVERS_JS, new android.webkit.ValueCallback<String>() {
-                @Override public void onReceiveValue(String r) { serversFound(parseServers(r)); }
+            web.evaluateJavascript(Servers.FIND_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String r) { serversFound(Servers.parse(r), true); }
             });
         }
     };
 
-    static List<String> parseServers(String r) {
-        List<String> out = new ArrayList<>();
-        if (r == null || r.equals("null")) return out;
-        try {
-            String s = r.startsWith("\"") ? new org.json.JSONArray("[" + r + "]").getString(0) : r;
-            org.json.JSONArray a = new org.json.JSONArray(s);
-            for (int i = 0; i < a.length() && i < 12; i++) out.add(a.getString(i));
-        } catch (org.json.JSONException ignored) {}
-        return out;
+    /** For tests: buttons with these labels. */
+    void serversFound(List<String> labels) {
+        List<Servers.Server> l = new ArrayList<>();
+        for (String s : labels) l.add(new Servers.Server(s, null));
+        serversFound(l, true);
     }
 
-    void serversFound(List<String> found) {
+    void serversFound(List<Servers.Server> found, boolean log) {
         if (found.size() < 2) return; // one button isn't a choice
+        if (log && !Servers.labels(found).equals(servers)) TvLog.i("servers", "found " + Servers.labels(found) + " on " + TvLog.url(pageUrl));
+        serverList.clear();
+        serverList.addAll(found);
         servers.clear();
-        servers.addAll(found);
-        if (currentServer == null) currentServer = found.get(0);
+        servers.addAll(Servers.labels(found));
+        if (currentServer == null) currentServer = found.get(0).label;
         // A channel you set to a server: use it (once per load), the TV follows if it's casting.
         String saved = pageUrl == null ? null : Prefs.channelServer(this, pageUrl);
         if (saved != null && !savedServerApplied && servers.contains(saved) && !saved.equals(currentServer)) {
@@ -956,13 +964,18 @@ public class TvBrowserActivity extends Activity {
         updateCastBar();
     }
 
+    private Servers.Server server(String label) {
+        for (Servers.Server s : serverList) if (s.label.equals(label)) return s;
+        return new Servers.Server(label, null);
+    }
+
     /** Switches the page to [label]; the TV follows to its video (same TV, same connection). */
     void chooseServer(String label, boolean fromYou) {
         if (web == null || label == null) return;
         currentServer = label;
         media.clear(); // the next video the page loads is this server's
         if (pageCast() != null || autoCastTv != null) channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
-        web.evaluateJavascript(clickServerJs(label), null);
+        Servers.select(pageDriver, server(label));
         if (fromYou) show("Switched to " + label + "." + (pageCast() != null ? " The TV follows once it plays." : ""), 3000);
         h.removeCallbacks(autoPlay);
         autoPlayTry = 0;
@@ -973,7 +986,13 @@ public class TvBrowserActivity extends Activity {
     /** 🛰: pick a server, test them all, or keep one for this channel. [host] shows the dialogs (this page or the remote). */
     void serverMenu(final android.app.Activity host) {
         if (servers.size() < 2) {
-            Ui.toast(host, "No server buttons found on this page. If the page has them, start the video first.");
+            Ui.show(Ui.dialog(host).setTitle("Servers")
+                    .setMessage("No server buttons found on this page yet. Start the video first; some sites only show their "
+                            + "servers then. Buttons inside the video player itself can't be seen by TV Play.")
+                    .setPositiveButton("Look again", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { h.post(findServers); h.postDelayed(findServers, 2500); } })
+                    .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(host); } })
+                    .setNegativeButton("Close", null));
+            TvLog.w("servers", "no server buttons found on " + TvLog.url(pageUrl));
             h.post(findServers);
             return;
         }
@@ -995,6 +1014,7 @@ public class TvBrowserActivity extends Activity {
                         else { Prefs.setChannelServer(TvBrowserActivity.this, pageUrl, null); Ui.toast(host, "The channel starts on the page's own server again."); }
                     }
                 })
+                .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(host); } })
                 .setNegativeButton("Close", null));
     }
 
@@ -1005,19 +1025,33 @@ public class TvBrowserActivity extends Activity {
 
     // ------------------------------------------------------------------ server tester
 
-    static final long TEST_WAIT_MS = 12000, TEST_SETTLE_MS = 1500;
     /** Every stream address the page asked for, with when (also repeats), for the tester. */
     volatile String lastStream;
     volatile long lastStreamAt;
     private android.app.AlertDialog testDialog;
-    final java.util.Map<String, StreamProbe.Result> testResults = new java.util.LinkedHashMap<>();
+    final java.util.Map<String, StreamProbe.Result> testResults = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, StreamProbe.Result>());
+
+    /** This page, for the shared server code. */
+    final Servers.Page pageDriver = new Servers.Page() {
+        @Override public void eval(String js, android.webkit.ValueCallback<String> cb) { if (web != null) web.evaluateJavascript(js, cb); }
+        @Override public void open(String url) { load(url); }
+        @Override public String lastStream() { return lastStream; }
+        @Override public long lastStreamAt() { return lastStreamAt; }
+        @Override public String pageUrl() { return pageUrl; }
+        @Override public android.content.Context context() { return TvBrowserActivity.this; }
+        @Override public void startVideo() {
+            if (web != null) web.evaluateJavascript(PLAY_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String r) { tapPlayer(r); }
+            });
+        }
+    };
 
     /**
-     * Tries each server in turn: switches the page to it (muted; the TV keeps playing what it plays), waits for its
-     * video, and measures it like a player would. Then lists them best first, with "Use" on each.
+     * Tries each server in turn (muted; the TV keeps playing what it plays) and measures its video in the background
+     * while the next one loads. Then lists them best first, with "Use" on each.
      */
     void testServers(final android.app.Activity host) {
-        if (servers.size() < 2 || testing) return;
+        if (serverList.size() < 2 || testing) return;
         testing = true;
         testResults.clear();
         final String original = currentServer;
@@ -1026,83 +1060,48 @@ public class TvBrowserActivity extends Activity {
         progress.setTag("srv:progress");
         testDialog = Ui.show(Ui.dialog(host).setTitle("Testing servers")
                 .setView(progress)
-                .setNegativeButton("Stop", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) { endTest(host, original, true); }
-                }));
-        testNext(host, 0, original, progress);
-    }
-
-    private void testNext(final android.app.Activity host, final int i, final String original, final TextView progress) {
-        if (!testing) return;
-        if (i >= servers.size()) { endTest(host, original, false); return; }
-        final String label = servers.get(i);
-        progress.setText("Testing " + label + " (" + (i + 1) + " of " + servers.size() + ")…\n\n"
-                + "The page switches servers, muted. The TV keeps playing.");
-        final long clickedAt = SystemClock.uptimeMillis();
-        currentServer = label;
-        web.evaluateJavascript(clickServerJs(label), null);
-        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
-        h.postDelayed(new Runnable() { @Override public void run() { if (testing) web.evaluateJavascript(PLAY_JS, new android.webkit.ValueCallback<String>() {
-            @Override public void onReceiveValue(String r) { tapPlayer(r); }
-        }); } }, 2000);
-        h.post(new Runnable() {
-            @Override public void run() {
-                if (!testing) return;
-                long now = SystemClock.uptimeMillis();
-                final String url = lastStreamAt > clickedAt + TEST_SETTLE_MS ? lastStream : null;
-                if (url == null && now - clickedAt < TEST_WAIT_MS) { h.postDelayed(this, 400); return; }
-                if (url == null) {
-                    StreamProbe.Result r = new StreamProbe.Result();
-                    r.error = "no video started";
-                    testResults.put(label, r);
-                    testNext(host, i + 1, original, progress);
-                    return;
-                }
-                final java.util.Map<String, String> headers = WatchActivity.headersFor(TvBrowserActivity.this, url, pageUrl);
-                new Thread(new Runnable() {
-                    @Override public void run() {
-                        final StreamProbe.Result r = StreamProbe.measure(url, headers);
-                        h.post(new Runnable() {
-                            @Override public void run() {
-                                if (!testing) return;
-                                testResults.put(label, r);
-                                testNext(host, i + 1, original, progress);
-                            }
-                        });
-                    }
-                }, "tvplay-servertest").start();
+                .setNegativeButton("Stop", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { endTest(host, original, null, null); } }));
+        serverTest = Servers.test(pageDriver, new ArrayList<>(serverList), new Servers.Progress() {
+            @Override public void step(String label, int i, int count) {
+                currentServer = label;
+                progress.setText("Testing " + label + " (" + (i + 1) + " of " + count + ")…\n\n"
+                        + "Each server gets up to " + Servers.WAIT_MS / 1000 + " s to start. The page switches servers, muted; "
+                        + "the TV keeps playing.");
+            }
+            @Override public void done(java.util.Map<String, StreamProbe.Result> res, List<String> ranked) {
+                testResults.putAll(res);
+                endTest(host, original, res, ranked);
             }
         });
     }
 
-    private void endTest(final android.app.Activity host, String original, boolean stopped) {
+    private void endTest(final android.app.Activity host, String original, java.util.Map<String, StreamProbe.Result> res, final List<String> ranked) {
         if (!testing) return;
         testing = false;
+        if (serverTest != null) serverTest.stop();
         if (testDialog != null) testDialog.dismiss();
         // Back to the server the page was on (the TV never left it).
-        if (original != null) { currentServer = original; web.evaluateJavascript(clickServerJs(original), null); }
-        if (stopped || host.isFinishing()) return;
-        final List<String> ranked = new ArrayList<>(testResults.keySet());
-        java.util.Collections.sort(ranked, new java.util.Comparator<String>() {
-            @Override public int compare(String a, String b) { return Double.compare(testResults.get(b).score(), testResults.get(a).score()); }
-        });
-        String[] lines = new String[ranked.size()];
-        for (int k = 0; k < ranked.size(); k++) {
-            StreamProbe.Result r = testResults.get(ranked.get(k));
-            lines[k] = (k == 0 && r.ok ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
-        }
-        final String best = !ranked.isEmpty() && testResults.get(ranked.get(0)).ok ? ranked.get(0) : null;
+        if (original != null) { currentServer = original; Servers.select(pageDriver, server(original)); }
+        if (res == null || host.isFinishing()) return;
+        final String best = Servers.best(res, ranked);
         android.app.AlertDialog.Builder b = Ui.dialog(host).setTitle(best == null ? "No server played" : "Best now: " + best)
-                .setItems(lines, new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) {
-                        if (testResults.get(ranked.get(w)).ok) chooseServer(ranked.get(w), true);
-                    }
-                })
+                .setItems(Servers.lines(res, ranked), new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { if (testResults.get(ranked.get(w)).ok) chooseServer(ranked.get(w), true); } })
+                .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(host); } })
                 .setNegativeButton("Close", null);
-        if (best != null) b.setPositiveButton("Use " + best, new android.content.DialogInterface.OnClickListener() {
-            @Override public void onClick(android.content.DialogInterface d, int w) { chooseServer(best, true); }
-        });
+        if (best != null) b.setPositiveButton("Use " + best, new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { chooseServer(best, true); } });
         Ui.show(b);
+    }
+
+    /** The stream-looking links on this page → tick the ones to add as channels. */
+    void channelsFromPage() {
+        if (web == null) return;
+        web.evaluateJavascript(StreamFinder.LINKS_JS, new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String r) {
+                List<String[]> found = StreamFinder.parseLinks(r, pageUrl);
+                TvLog.i("channels", "links on this page: " + found.size());
+                ChannelPicker.show(TvBrowserActivity.this, found, null);
+            }
+        });
     }
 
     /** Switches this page to another channel in place (no new screen). */
@@ -1117,16 +1116,18 @@ public class TvBrowserActivity extends Activity {
     /** 📺: the channel list right on the page, plus adding this page. */
     void channelMenu() {
         final List<String[]> l = Prefs.pages(this);
-        String[] items = new String[l.size() + 1];
+        String[] items = new String[l.size() + 2];
         for (int i = 0; i < l.size(); i++) {
             boolean on = pageUrl != null && BrowserActivity.samePage(pageUrl, l.get(i)[1]);
             items[i] = (on ? "▶  " : "") + "CH " + (i + 1) + "  ·  " + l.get(i)[0];
         }
         items[l.size()] = "＋  Add this page as a channel";
+        items[l.size() + 1] = "🔍  Add channels from this page's links";
         Ui.show(Ui.dialog(this).setTitle(l.isEmpty() ? "Channels" : "Switch channel")
                 .setItems(items, new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         if (w < l.size()) { switchChannel(l.get(w)[1]); return; }
+                        if (w == l.size() + 1) { channelsFromPage(); return; }
                         String u = pageUrl;
                         if (u == null || !(u.startsWith("https://") || u.startsWith("http://"))) { show("Open a page first.", 2500); return; }
                         String t = titleForRemote();

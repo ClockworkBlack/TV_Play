@@ -17,6 +17,8 @@ final class PrivacyTools {
     static final String SUMMARY =
             "What TV Play keeps, only on this phone:\n"
             + "• Your settings, games and apps on the TV list.\n"
+            + "• TV Play's log (last ~600 lines: what channels, servers and casting did, and errors; links without their "
+            + "?query part). Only you can copy or share it (Tools → Log).\n"
             + "• TV Browser: channels (saved pages), the last page, sites the ad blocker learned to block, and the usual browser data "
             + "(cookies and logins, site storage, cache).\n"
             + "• The last Chromecast TV you used (its name and local address). Casts are sent to the TV as “TV Play”, "
@@ -54,8 +56,9 @@ final class PrivacyTools {
         final String[] items = {
                 "Browsing data: cookies and logins, site storage, cache, history (including the last page)",
                 "TV Browser lists: channels (saved pages), sites the ad blocker learned",
-                "Last Chromecast TV"};
-        final boolean[] on = {true, false, false};
+                "Last Chromecast TV",
+                "TV Play's log"};
+        final boolean[] on = {true, false, false, false};
         Ui.show(Ui.dialog(a).setTitle("Clear data")
                 .setMultiChoiceItems(items, on, new DialogInterface.OnMultiChoiceClickListener() {
                     @Override public void onClick(DialogInterface d, int i, boolean checked) { on[i] = checked; }
@@ -65,7 +68,8 @@ final class PrivacyTools {
                         if (on[0]) clearBrowsingData(a);
                         if (on[1]) forgetBrowserLists(a);
                         if (on[2]) forgetChromecast(a);
-                        Ui.toast(a, on[0] || on[1] || on[2] ? "Cleared" : "Nothing selected");
+                        if (on[3]) TvLog.clear();
+                        Ui.toast(a, on[0] || on[1] || on[2] || on[3] ? "Cleared" : "Nothing selected");
                         if (after != null) after.run();
                     }
                 })

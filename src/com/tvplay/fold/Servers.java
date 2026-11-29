@@ -1,0 +1,223 @@
+package com.tvplay.fold;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.webkit.ValueCallback;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A page's server buttons ("Server 1", "Mirror 2"…) and the server tester, for any page TV Play drives: the page
+ * you see, or the hidden one the channel screen uses to switch channels without showing the website.
+ *
+ * Servers come in two kinds: buttons that swap the player in place (clicked), and links that load another page
+ * (opened). After a page reload, buttons are found again by their text.
+ */
+final class Servers {
+    private Servers() {}
+
+    /** What the tester needs from a page. */
+    interface Page {
+        void eval(String js, ValueCallback<String> cb);
+        /** Opens [url] in this page (a server that's a link). */
+        void open(String url);
+        /** The last video address the page asked for, and when (uptime ms); repeats count. */
+        String lastStream();
+        long lastStreamAt();
+        /** The page's address (sent as Referer when measuring). */
+        String pageUrl();
+        android.content.Context context();
+        /** Tries to start the page's video (its video element, or a tap on the player). */
+        void startVideo();
+    }
+
+    static final class Server {
+        final String label;
+        /** For links: where it goes; null for buttons. */
+        final String href;
+        Server(String label, String href) { this.label = label; this.href = href; }
+        @Override public String toString() { return label; }
+    }
+
+    static final String RE = "^(server|srv|mirror|source|link|stream|player|option|backup|alt|feed|channel|hd|sd|fhd)\\s*[#:\\-]?\\s*\\d{0,2}$";
+
+    /** Finds server buttons and links; returns JSON [{t:label,h:href or ""}]. Marks them for clicking. */
+    static final String FIND_JS = "(function(){var re=new RegExp(" + JSONObject.quote(RE) + ",'i');"
+            + "var out=[],seen={},els=document.querySelectorAll('button,a,li,span,div,[role=button],option');"
+            + "for(var i=0;i<els.length&&out.length<12;i++){var e=els[i];if(e.children.length>2)continue;"
+            + "var t=(e.innerText||e.textContent||'').trim().replace(/\\s+/g,' ');if(!t||t.length>20||!re.test(t))continue;"
+            + "var r=e.getBoundingClientRect();if(r.width<8||r.height<8)continue;var k=t.toLowerCase();if(seen[k])continue;seen[k]=1;"
+            + "var a=e.closest?e.closest('a[href]'):null,h='';"
+            + "if(a){var hr=a.getAttribute('href')||'';if(hr&&hr.charAt(0)!='#'&&hr.indexOf('javascript:')!=0)h=a.href;}"
+            + "e.setAttribute('data-tvp-srv',t);out.push({t:t,h:h});}return JSON.stringify(out);})()";
+
+    /** Clicks the server labelled [label]: the marked element, or (after a reload) the element with that text. */
+    static String clickJs(String label) {
+        return "(function(){var l=" + JSONObject.quote(label) + ",e=null,es=document.querySelectorAll('[data-tvp-srv]');"
+                + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l){e=es[i];break;}"
+                + "if(!e){var all=document.querySelectorAll('button,a,li,span,div,[role=button]');"
+                + "for(var j=0;j<all.length;j++){var x=all[j];if(x.children.length>2)continue;"
+                + "if((x.innerText||x.textContent||'').trim().replace(/\\s+/g,' ')===l){e=x;break;}}}"
+                + "if(!e)return 'gone';e.scrollIntoView({block:'center'});e.click();return 'ok';})()";
+    }
+
+    static List<Server> parse(String r) {
+        List<Server> out = new ArrayList<>();
+        if (r == null || r.equals("null") || r.isEmpty()) return out;
+        try {
+            String s = r.startsWith("\"") ? new JSONArray("[" + r + "]").getString(0) : r;
+            JSONArray a = new JSONArray(s);
+            for (int i = 0; i < a.length() && i < 12; i++) {
+                Object o = a.get(i);
+                if (o instanceof JSONObject) {
+                    JSONObject j = (JSONObject) o;
+                    String h = j.optString("h", "");
+                    out.add(new Server(j.optString("t"), h.startsWith("https://") || h.startsWith("http://") ? h : null));
+                } else {
+                    out.add(new Server(String.valueOf(o), null));
+                }
+            }
+        } catch (JSONException e) {
+            TvLog.w("servers", "couldn't read the page's server list: " + e.getMessage());
+        }
+        return out;
+    }
+
+    static List<String> labels(List<Server> l) {
+        List<String> out = new ArrayList<>();
+        for (Server s : l) out.add(s.label);
+        return out;
+    }
+
+    /** Switches [page] to [s]: opens its link, or clicks its button. */
+    static void select(final Page page, final Server s) {
+        if (s.href != null && !BrowserActivity.samePage(s.href, page.pageUrl() == null ? "" : page.pageUrl())) {
+            TvLog.i("servers", "open " + s.label + " (link) " + TvLog.url(s.href));
+            page.open(s.href);
+            return;
+        }
+        page.eval(clickJs(s.label), new ValueCallback<String>() {
+            @Override public void onReceiveValue(String r) {
+                TvLog.i("servers", "click " + s.label + " → " + r);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ tester
+
+    /** How long to wait for a server's video, and how long after switching before a video counts as its own. */
+    static final long WAIT_MS = 8000, SETTLE_MS = 800, POLL_MS = 250;
+
+    interface Progress {
+        void step(String label, int index, int count);
+        void done(Map<String, StreamProbe.Result> results, List<String> ranked);
+    }
+
+    /** A running test; stop() ends it early. */
+    static final class Test {
+        volatile boolean stopped;
+        final Map<String, StreamProbe.Result> results = Collections.synchronizedMap(new LinkedHashMap<String, StreamProbe.Result>());
+        int measuring;
+        void stop() { stopped = true; }
+    }
+
+    /**
+     * Tries each server in turn: switches to it, waits for its video (starting it if needed), and measures that
+     * video in the background while the next server loads. Calls [p] on the main thread.
+     */
+    static Test test(final Page page, final List<Server> servers, final Progress p) {
+        final Test t = new Test();
+        final Handler h = new Handler(Looper.getMainLooper());
+        TvLog.i("tester", "testing " + servers.size() + " servers on " + TvLog.url(page.pageUrl()));
+        next(page, servers, 0, t, h, p);
+        return t;
+    }
+
+    private static void next(final Page page, final List<Server> servers, final int i, final Test t, final Handler h, final Progress p) {
+        if (t.stopped) return;
+        if (i >= servers.size()) { finish(page, servers, t, h, p); return; }
+        final Server s = servers.get(i);
+        p.step(s.label, i, servers.size());
+        final long switchedAt = SystemClock.uptimeMillis();
+        select(page, s);
+        page.eval("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
+        h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped) page.startVideo(); } }, 1500);
+        h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped) page.startVideo(); } }, 4500);
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (t.stopped) return;
+                long now = SystemClock.uptimeMillis();
+                final String url = page.lastStreamAt() > switchedAt + SETTLE_MS ? page.lastStream() : null;
+                if (url == null && now - switchedAt < WAIT_MS) { h.postDelayed(this, POLL_MS); return; }
+                if (url == null) {
+                    StreamProbe.Result r = new StreamProbe.Result();
+                    r.error = "no video started in " + WAIT_MS / 1000 + " s";
+                    t.results.put(s.label, r);
+                    TvLog.w("tester", s.label + ": " + r.error);
+                    next(page, servers, i + 1, t, h, p);
+                    return;
+                }
+                TvLog.i("tester", s.label + ": video " + TvLog.url(url) + " after " + (now - switchedAt) + " ms; measuring");
+                final Map<String, String> headers = WatchActivity.headersFor(page.context(), url, page.pageUrl());
+                synchronized (t) { t.measuring++; }
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final StreamProbe.Result r = StreamProbe.measure(url, headers);
+                        TvLog.i("tester", s.label + ": " + r.summary());
+                        h.post(new Runnable() {
+                            @Override public void run() {
+                                t.results.put(s.label, r);
+                                synchronized (t) { t.measuring--; }
+                                finish(page, servers, t, h, p); // finishes once every server has a result
+                            }
+                        });
+                    }
+                }, "tvplay-servertest").start();
+                // Measuring runs in the background: move on to the next server now.
+                next(page, servers, i + 1, t, h, p);
+            }
+        });
+    }
+
+    private static boolean allMeasured(Test t, List<Server> servers) {
+        synchronized (t) { return t.measuring == 0 && t.results.size() == servers.size(); }
+    }
+
+    private static void finish(Page page, List<Server> servers, Test t, Handler h, Progress p) {
+        synchronized (t) {
+            if (t.stopped || t.measuring > 0 || t.results.size() < servers.size()) return; // a measurement still running
+            t.stopped = true;
+        }
+        final Map<String, StreamProbe.Result> res = new LinkedHashMap<>(t.results);
+        List<String> ranked = new ArrayList<>(res.keySet());
+        Collections.sort(ranked, new Comparator<String>() {
+            @Override public int compare(String a, String b) { return Double.compare(res.get(b).score(), res.get(a).score()); }
+        });
+        TvLog.i("tester", "ranking: " + ranked);
+        p.done(res, ranked);
+    }
+
+    /** The results as list lines, best first. */
+    static String[] lines(Map<String, StreamProbe.Result> res, List<String> ranked) {
+        String[] out = new String[ranked.size()];
+        for (int k = 0; k < ranked.size(); k++) {
+            StreamProbe.Result r = res.get(ranked.get(k));
+            out[k] = (k == 0 && r.ok ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
+        }
+        return out;
+    }
+
+    static String best(Map<String, StreamProbe.Result> res, List<String> ranked) {
+        return !ranked.isEmpty() && res.get(ranked.get(0)).ok ? ranked.get(0) : null;
+    }
+}

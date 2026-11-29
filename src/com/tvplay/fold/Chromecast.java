@@ -231,6 +231,7 @@ final class Chromecast {
     static volatile SocketFactory testSockets;
 
     static Session cast(Context c, Device d, String url, String type, String title) {
+        TvLog.i("cast", "to " + d.name + ": " + TvLog.url(url) + " (" + type + ")");
         Session old = session;
         // Moving to another TV: stop the video on the old one.
         if (old != null) old.close(!old.device.host.equals(d.host));
@@ -463,6 +464,7 @@ final class Chromecast {
          * the guard treats it as yours (it doesn't switch back).
          */
         void switchTo(String newUrl, String newType) {
+            TvLog.i("cast", "switch " + device.name + " to " + TvLog.url(newUrl));
             if (closed || youtube()) return;
             url = newUrl;
             type = newType;
@@ -828,6 +830,7 @@ final class Chromecast {
         }
 
         private void fail(final String why) {
+            TvLog.w("cast", device.name + ": " + why);
             state.error = why;
             state.connecting = false;
             changed();

@@ -21,12 +21,14 @@ import java.util.Map;
 final class StreamProbe {
     private StreamProbe() {}
 
-    static final int CONNECT_MS = 5000, READ_MS = 8000;
+    static final int CONNECT_MS = 4000, READ_MS = 5000;
+    /** A speed reading needs a few seconds of data at most; stop downloading after this. */
+    static final long SEGMENT_TIME_MS = 3000;
     /** Tests only: let a local plain-http fake server be measured. */
     static volatile boolean testAllowHttp;
 
     static boolean secure(String url) { return url != null && (url.startsWith("https://") || testAllowHttp && url.startsWith("http://127.0.0.1")); }
-    static final int MAX_PLAYLIST = 512 * 1024, MAX_SEGMENT = 4 * 1024 * 1024;
+    static final int MAX_PLAYLIST = 512 * 1024, MAX_SEGMENT = 2 * 1024 * 1024;
 
     static final class Result {
         boolean ok;
@@ -63,6 +65,7 @@ final class StreamProbe {
     static final class Fetched {
         byte[] body;
         long firstByteMs, totalMs;
+        boolean complete;
         String finalUrl;
     }
 
@@ -101,7 +104,8 @@ final class StreamProbe {
             r.startMs = before + seg.firstByteMs;
             double secs = Math.max(0.05, (seg.totalMs - seg.firstByteMs) / 1000.0);
             r.mbps = seg.body.length * 8 / 1e6 / secs;
-            if (r.needMbps <= 0 && segSeconds > 0) r.needMbps = seg.body.length * 8 / 1e6 / segSeconds;
+            // Bitrate from the piece itself, only if it downloaded whole (a cut-off piece would understate it).
+            if (r.needMbps <= 0 && segSeconds > 0 && seg.complete) r.needMbps = seg.body.length * 8 / 1e6 / segSeconds;
             r.ok = true;
         } catch (IOException | RuntimeException e) {
             r.ok = false;
@@ -188,9 +192,11 @@ final class StreamProbe {
                     int take = Math.min(n, max - b.size());
                     b.write(buf, 0, take);
                     if (b.size() >= max) break;
+                    if (binary && (System.nanoTime() - t0) / 1_000_000 - f.firstByteMs > SEGMENT_TIME_MS) break; // enough to know the speed
                     n = in.read(buf);
                 }
                 f.body = b.toByteArray();
+                f.complete = n <= 0;
             }
             f.totalMs = (System.nanoTime() - t0) / 1_000_000;
             return f;

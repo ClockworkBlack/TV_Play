@@ -21,6 +21,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -37,7 +38,9 @@ public class BrowserActivity extends Activity {
     private EditText address;
     private TextView nowOn;
     private LinearLayout remoteBox, pagesBox;
-    private TextView toPage, targetRow;
+    private TextView toPage, targetRow, chStatus;
+    private FrameLayout finderBox;
+    StreamFinder finder;
 
     private void updateTarget() {
         if (targetRow == null) return;
@@ -118,6 +121,7 @@ public class BrowserActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        TvLog.init(this);
         Ui.scale = 1f;
         AdBlock.init(this);
         ScrollView scroll = new ScrollView(this);
@@ -203,9 +207,24 @@ public class BrowserActivity extends Activity {
             @Override public void onClick(View v) { chooseTarget(null); }
         });
         box.addView(targetRow);
+        chStatus = Ui.text(this, "", 14, Ui.TEXT, true);
+        chStatus.setTag("ch:status");
+        chStatus.setBackground(Ui.round(this, 0xFF1C3A6E, 14, Ui.BLUE_HI, 1.5f));
+        chStatus.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        chStatus.setVisibility(View.GONE);
+        chStatus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (finder != null && finder.busy()) { finder.stop(); showChStatus(null); Ui.toast(BrowserActivity.this, "Stopped"); } }
+        });
+        box.addView(chStatus, Ui.matchWrap(this, 0));
         pagesBox = Ui.vbox(this);
         pagesBox.setTag("ch:box");
         box.addView(pagesBox);
+        TextView find = Ui.button(this, "🔍  Find channels on a website", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { findChannelsDialog(); }
+        });
+        find.setTextSize(14);
+        find.setTag("ch:find");
+        box.addView(find, Ui.matchWrap(this, 8));
 
         TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { chromecast(); }
@@ -291,7 +310,24 @@ public class BrowserActivity extends Activity {
             }
         });
         box.addView(privacy);
-        setContentView(scroll);
+        TextView log = Ui.text(this, "🧾 Log: what TV Play did and any errors ›", 13, Ui.FOCUS, false);
+        log.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8));
+        log.setTag("log:link");
+        log.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { TvLog.show(BrowserActivity.this); } });
+        box.addView(log);
+        // The hidden page that finds channels' videos sits behind the screen (never seen, never touched by you).
+        FrameLayout rootFrame = new FrameLayout(this);
+        finderBox = new FrameLayout(this);
+        rootFrame.addView(finderBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        rootFrame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        finder = new StreamFinder(this, finderBox);
+        setContentView(rootFrame);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (finder != null) finder.stop();
+        super.onDestroy();
     }
 
     @Override
@@ -779,10 +815,7 @@ public class BrowserActivity extends Activity {
                         + "to the TV” bar. The TV plays it by itself and your phone is free.\n\n"
                         + "For the whole page on the TV, connect the cable or Wireless DeX (Miracast TVs).")
                 .setPositiveButton("Open the page", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) {
-                        address.setText(url);
-                        chromecast();
-                    }
+                    @Override public void onClick(android.content.DialogInterface d, int w) { openPlainPage(url); }
                 })
                 .setNeutralButton("Wireless DeX help", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) { Cast.open(BrowserActivity.this); }
@@ -1219,7 +1252,227 @@ public class BrowserActivity extends Activity {
     }
 
     private void playChannelOn(String url, Chromecast.Device tv) {
-        openOnPhone(url, tv);
+        directPlay(url, tv, null);
+    }
+
+    private void showChStatus(String text) {
+        if (chStatus == null) return;
+        chStatus.setVisibility(text == null ? View.GONE : View.VISIBLE);
+        if (text != null) chStatus.setText(text);
+    }
+
+    private String[] channelOf(String url) {
+        List<String[]> l = Prefs.pages(this);
+        for (int i = 0; i < l.size(); i++) if (samePage(l.get(i)[1], url)) return new String[]{"CH " + (i + 1), l.get(i)[0]};
+        return new String[]{"Channel", url};
+    }
+
+    /**
+     * Changes channel on the TV without showing the website: a hidden page opens the channel (on its saved server,
+     * or [server]), starts its video, and the video's address goes straight to [tv] (switching the cast that's on,
+     * if it's on that TV). YouTube channels go to the TV's YouTube app.
+     */
+    void directPlay(final String url, final Chromecast.Device tv, String server) {
+        if (url == null || tv == null) return;
+        final String[] ch = channelOf(url);
+        final String head = "📺  " + ch[0] + " · " + ch[1] + "\n";
+        address.setText(url);
+        Prefs.setLastUrl(this, url);
+        TvLog.i("channel", "direct " + ch[0] + " → " + tv.name + " (" + TvLog.url(url) + ")");
+        String yt = YouTubeCast.videoId(url);
+        if (yt != null) {
+            showChStatus(head + "Opening YouTube on " + tv.name + "…");
+            Chromecast.castYouTube(this, tv, yt, ch[1], false, new Chromecast.YouTubeDone() {
+                @Override public void done(boolean ok, String message) {
+                    showChStatus(null);
+                    Ui.toast(BrowserActivity.this, message);
+                    if (!ok) TvLog.w("channel", "YouTube: " + message);
+                    updateCast();
+                    renderPages();
+                }
+            });
+            return;
+        }
+        final String srv = server != null ? server : Prefs.channelServer(this, url);
+        showChStatus(head + "Opening the channel" + (srv != null ? " on " + srv : "") + "…  (tap to stop)");
+        finder.find(url, srv, new StreamFinder.FindListener() {
+            @Override public void status(String text) { showChStatus(head + text + "  (tap to stop)"); }
+            @Override public void found(CastMedia.Found f, List<Servers.Server> servers) {
+                Chromecast.Session s = Chromecast.session();
+                if (s != null && !s.isClosed() && !s.youtube() && s.device.host.equals(tv.host) && s.state.error == null) {
+                    s.switchTo(f.url, f.type);
+                } else {
+                    Chromecast.remember(BrowserActivity.this, tv);
+                    Prefs.endSession(BrowserActivity.this);
+                    s = Chromecast.cast(BrowserActivity.this, tv, f.url, f.type, ch[1]);
+                }
+                s.pageUrl = url;
+                showChStatus(null);
+                Ui.toast(BrowserActivity.this, ch[0] + " on " + tv.name);
+                updateCast();
+                renderPages();
+            }
+            @Override public void failed(String why) {
+                showChStatus(null);
+                channelFailed(url, tv, ch, why);
+            }
+        });
+    }
+
+    private void channelFailed(final String url, final Chromecast.Device tv, String[] ch, String why) {
+        Ui.show(Ui.dialog(this).setTitle("Couldn't start " + ch[0])
+                .setMessage(why + "\n\nThe site may need you to press play, or its server may be down. Open the page to start it "
+                        + "yourself (it still goes to " + tv.name + " by itself), or test the servers.")
+                .setPositiveButton("Open the page", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { openOnPhone(url, tv); }
+                })
+                .setNeutralButton("Test servers", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { testChannelServers(url, tv); }
+                })
+                .setNegativeButton("Log", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(BrowserActivity.this); }
+                }));
+    }
+
+    // ------------------------------------------------------------------ channel options: server, tester
+
+    private android.app.AlertDialog busy(String title, String text) {
+        final TextView t = Ui.text(this, text, 15, Ui.TEXT, false);
+        t.setTag("busy:text");
+        t.setPadding(Ui.dp(this, 22), Ui.dp(this, 12), Ui.dp(this, 22), 0);
+        return Ui.show(Ui.dialog(this).setTitle(title).setView(t)
+                .setNegativeButton("Stop", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { finder.stop(); }
+                }));
+    }
+
+    private static void busyText(android.app.AlertDialog d, String text) {
+        if (d == null) return;
+        android.view.View v = d.findViewById(android.R.id.content);
+        TextView t = v == null ? null : (TextView) v.findViewWithTag("busy:text");
+        if (t != null) t.setText(text);
+    }
+
+    /** Which server a channel starts on: the servers found on its page, or the page's own default. */
+    void chooseChannelServer(final String url) {
+        final android.app.AlertDialog wait = busy("Looking for servers", "Opening the page out of sight to find its server buttons…");
+        finder.listServers(url, new StreamFinder.ServersListener() {
+            @Override public void servers(final List<Servers.Server> found) {
+                if (wait != null) wait.dismiss();
+                if (isFinishing()) return;
+                if (found.size() < 2) {
+                    Ui.show(Ui.dialog(BrowserActivity.this).setTitle("No servers found")
+                            .setMessage("No server buttons showed up on this page. Some sites only show them inside the player, where TV Play can't see them.")
+                            .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(BrowserActivity.this); }
+                            })
+                            .setNegativeButton("Close", null));
+                    return;
+                }
+                String saved = Prefs.channelServer(BrowserActivity.this, url);
+                final String[] items = new String[found.size() + 1];
+                items[0] = (saved == null ? "●  " : "○  ") + "The page's own default";
+                for (int i = 0; i < found.size(); i++) items[i + 1] = (found.get(i).label.equals(saved) ? "●  " : "○  ") + found.get(i).label;
+                Ui.show(Ui.dialog(BrowserActivity.this).setTitle("Start " + channelOf(url)[0] + " on")
+                        .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                Prefs.setChannelServer(BrowserActivity.this, url, w == 0 ? null : found.get(w - 1).label);
+                                Ui.toast(BrowserActivity.this, w == 0 ? "Starts on the page's default" : "Starts on " + found.get(w - 1).label);
+                                renderPages();
+                            }
+                        })
+                        .setNegativeButton("Cancel", null));
+            }
+        });
+    }
+
+    /** Tests a channel's servers out of sight; the best can become the channel's server, or play now. */
+    void testChannelServers(final String url, final Chromecast.Device playOn) {
+        final android.app.AlertDialog wait = busy("Testing servers", "Opening the page out of sight…");
+        finder.testServers(url, new Servers.Progress() {
+            @Override public void step(String label, int i, int count) {
+                busyText(wait, "Testing " + label + " (" + (i + 1) + " of " + count + ")…\n\nUp to " + Servers.WAIT_MS / 1000
+                        + " s each. Nothing changes on the TV.");
+            }
+            @Override public void done(final java.util.Map<String, StreamProbe.Result> res, final List<String> ranked) {
+                if (wait != null) wait.dismiss();
+                if (isFinishing()) return;
+                if (ranked.isEmpty()) {
+                    Ui.show(Ui.dialog(BrowserActivity.this).setTitle("No servers to test")
+                            .setMessage("This page didn't show two or more server buttons TV Play can see.")
+                            .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(BrowserActivity.this); }
+                            })
+                            .setNegativeButton("Close", null));
+                    return;
+                }
+                final String best = Servers.best(res, ranked);
+                final Chromecast.Device tv = playOn != null ? playOn : Prefs.channelTv(BrowserActivity.this);
+                android.app.AlertDialog.Builder b = Ui.dialog(BrowserActivity.this)
+                        .setTitle(best == null ? "No server played" : "Best now: " + best)
+                        .setItems(Servers.lines(res, ranked), new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) {
+                                if (!res.get(ranked.get(w)).ok) return;
+                                Prefs.setChannelServer(BrowserActivity.this, url, ranked.get(w));
+                                Ui.toast(BrowserActivity.this, channelOf(url)[0] + " starts on " + ranked.get(w));
+                            }
+                        })
+                        .setNegativeButton("Close", null);
+                if (best != null) {
+                    b.setPositiveButton("Make " + best + " the channel's", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) {
+                            Prefs.setChannelServer(BrowserActivity.this, url, best);
+                            Ui.toast(BrowserActivity.this, channelOf(url)[0] + " starts on " + best);
+                        }
+                    });
+                    if (tv != null) b.setNeutralButton("Play it now", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { directPlay(url, tv, best); }
+                    });
+                }
+                Ui.show(b);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ find channels
+
+    /** A website (or words to search) → the stream links on it → tick the ones to add as channels. */
+    void findChannelsDialog() {
+        LinearLayout v = Ui.vbox(this);
+        final EditText site = channelField("", "Website, or words to search (team names…)");
+        site.setTag("find:site");
+        TvBrowserActivity b = TvBrowserActivity.current();
+        String here = b != null && !b.isFinishing() ? b.urlForRemote() : Prefs.lastUrl(this);
+        if (here != null && here.startsWith("http")) site.setText(here);
+        final EditText only = channelField("", "Only matching (optional, e.g. a team)");
+        only.setTag("find:filter");
+        v.addView(site);
+        v.addView(only, Ui.matchWrap(this, 8));
+        TextView note = Ui.text(this, "TV Play opens the page out of sight and lists the links that look like games or streams.", 12, Ui.DIM, false);
+        note.setPadding(0, Ui.dp(this, 8), 0, 0);
+        v.addView(note);
+        Ui.show(Ui.dialog(this).setTitle("Find channels").setView(padded(v))
+                .setPositiveButton("Search", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        findChannels(site.getText().toString(), only.getText().toString());
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    void findChannels(String typed, final String filter) {
+        String url = StreamFinder.scanUrl(typed);
+        if (url == null) { Ui.toast(this, "Type a website or some words first"); return; }
+        final android.app.AlertDialog wait = busy("Finding streams", "Reading " + (Uri.parse(url).getHost() == null ? "the page" : Uri.parse(url).getHost()) + "…");
+        finder.listLinks(url, new StreamFinder.LinksListener() {
+            @Override public void links(List<String[]> found) {
+                if (wait != null) wait.dismiss();
+                if (isFinishing()) return;
+                ChannelPicker.show(BrowserActivity.this, ChannelPicker.filter(found, filter), new Runnable() {
+                    @Override public void run() { renderPages(); }
+                });
+            }
+        });
     }
 
     /**
@@ -1248,7 +1501,11 @@ public class BrowserActivity extends Activity {
                 return;
             }
         }
-        openOnPhone(url, "cc".equals(target) ? Prefs.channelTv(this) : null);
+        Chromecast.Session s = Chromecast.session();
+        Chromecast.Device on = s != null && !s.isClosed() && s.state.error == null ? s.device
+                : "cc".equals(target) ? Prefs.channelTv(this) : null;
+        if (on != null) { directPlay(url, on, null); return; }
+        openOnPhone(url, null);
     }
 
     /** The channel's page on the phone; [autoTv] (if any) gets its video by itself when nothing is casting yet. */
@@ -1267,22 +1524,44 @@ public class BrowserActivity extends Activity {
         renderSoon();
     }
 
+    /**
+     * The website on the phone, to search and browse like any browser. Whatever plays on the TV is left alone: nothing
+     * is sent until you tap the blue Chromecast bar yourself.
+     */
+    void openPlainPage(String url) {
+        if (url == null) return;
+        address.setText(url);
+        Prefs.setLastUrl(this, url);
+        TvLog.i("browser", "open on phone " + TvLog.url(url));
+        startActivity(new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, url)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .putExtra(TvBrowserActivity.EXTRA_BROWSE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        renderSoon();
+    }
+
     private void renderSoon() {
         h.postDelayed(new Runnable() { @Override public void run() { renderPages(); updateNav(); } }, 600);
     }
 
     private void channelMenu(final String[] p, final int number, final int count) {
         Ui.show(Ui.dialog(this).setTitle("CH " + number + " · " + p[0])
-                .setItems(new String[]{"▶  Open", "✎  Rename", "▲  Move up", "▼  Move down", "📋  Copy link", "🗑  Remove"},
+                .setItems(new String[]{"▶  Play", "🛰  Start on server…  (now: " + (Prefs.channelServer(this, p[1]) == null ? "page's default" : Prefs.channelServer(this, p[1])) + ")",
+                                "⚡  Test this channel's servers", "🌐  Open its page on the phone", "✎  Rename", "▲  Move up", "▼  Move down", "📋  Copy link", "🗑  Remove"},
                         new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         switch (w) {
                             case 0: openChannel(p[1]); break;
-                            case 1: renameDialog(p); break;
-                            case 2: Prefs.moveChannel(BrowserActivity.this, p[1], -1); renderPages(); break;
-                            case 3: Prefs.moveChannel(BrowserActivity.this, p[1], 1); renderPages(); break;
-                            case 4: copyToClipboard(BrowserActivity.this, p[1]); break;
-                            default: Prefs.removePage(BrowserActivity.this, p[1]); renderPages(); break;
+                            case 1: chooseChannelServer(p[1]); break;
+                            case 2: testChannelServers(p[1], null); break;
+                            case 3: openPlainPage(p[1]); break;
+                            case 4: renameDialog(p); break;
+                            case 5: Prefs.moveChannel(BrowserActivity.this, p[1], -1); renderPages(); break;
+                            case 6: Prefs.moveChannel(BrowserActivity.this, p[1], 1); renderPages(); break;
+                            case 7: copyToClipboard(BrowserActivity.this, p[1]); break;
+                            default: Prefs.removePage(BrowserActivity.this, p[1]); Prefs.setChannelServer(BrowserActivity.this, p[1], null); renderPages(); break;
                         }
                     }
                 })

@@ -31,6 +31,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
@@ -204,7 +205,11 @@ public class ServerTest {
         TvBrowserActivity p = page(pc, "https://streams.example/game", false, false);
         WebView web = (WebView) SmokeTest.findType(p.getWindow().getDecorView(), WebView.class);
         web.getWebViewClient().doUpdateVisitedHistory(web, "https://streams.example/game", false);
-        assertEquals(Arrays.asList("Server 1", "Server 2"), TvBrowserActivity.parseServers("\"[\\\"Server 1\\\",\\\"Server 2\\\"]\""));
+        // Buttons, and links that load another page (kept with where they go).
+        List<Servers.Server> parsed = Servers.parse("\"[{\\\"t\\\":\\\"Server 1\\\",\\\"h\\\":\\\"\\\"},{\\\"t\\\":\\\"Server 2\\\",\\\"h\\\":\\\"https://streams.example/game?s=2\\\"}]\"");
+        assertEquals(Arrays.asList("Server 1", "Server 2"), Servers.labels(parsed));
+        assertNull(parsed.get(0).href);
+        assertEquals("https://streams.example/game?s=2", parsed.get(1).href);
         p.serversFound(Arrays.asList("Server 1", "Server 2", "Server 3"));
         View srv = p.getWindow().getDecorView().findViewWithTag("srv:menu");
         assertEquals(View.VISIBLE, srv.getVisibility());
@@ -268,19 +273,19 @@ public class ServerTest {
         p.testServers(p);
         assertTrue(p.testing);
         // Server 1's player loads its stream (good) …
-        ShadowLooper.idleMainLooper(TvBrowserActivity.TEST_SETTLE_MS + 200, TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 200, TimeUnit.MILLISECONDS);
         p.noteMedia(Uri.parse(base + "/s1/master.m3u8"));
-        until(() -> p.testResults.size() == 1);
+        until(() -> p.serverTest.results.size() == 1);
         // … Server 2's stream is broken …
-        ShadowLooper.idleMainLooper(TvBrowserActivity.TEST_SETTLE_MS + 200, TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(Servers.SETTLE_MS + 200, TimeUnit.MILLISECONDS);
         p.noteMedia(Uri.parse(base + "/s2/gone.m3u8"));
-        until(() -> p.testResults.size() == 2);
+        until(() -> p.serverTest.results.size() == 2);
         // … Server 3 never starts a video.
-        until(() -> p.testResults.size() == 3);
-        assertFalse(p.testing);
+        until(() -> !p.testing);
+        assertEquals(3, p.testResults.size());
         assertTrue(p.testResults.get("Server 1").ok);
         assertEquals("server said 404", p.testResults.get("Server 2").error);
-        assertEquals("no video started", p.testResults.get("Server 3").error);
+        assertEquals("no video started in 8 s", p.testResults.get("Server 3").error);
         for (org.json.JSONObject j : tv.got) assertFalse("TV untouched while testing", "LOAD".equals(j.optString("type")));
         assertSame(s, Chromecast.session());
 

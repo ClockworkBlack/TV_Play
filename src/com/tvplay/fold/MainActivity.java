@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        TvLog.init(this);
         bg = Executors.newSingleThreadExecutor();
         build();
         DisplayManager dm = getSystemService(DisplayManager.class);
@@ -1017,6 +1018,9 @@ public class MainActivity extends Activity {
         }));
         t.add(tool("tool:settings", "⚙  Settings", new View.OnClickListener() {
             @Override public void onClick(View v) { settings(); }
+        }));
+        t.add(tool("tool:log", "🧾  Log (what happened, errors)", new View.OnClickListener() {
+            @Override public void onClick(View v) { TvLog.show(MainActivity.this); }
         }));
         t.add(tool("tool:privacy", "🔒  Privacy & data", new View.OnClickListener() {
             @Override public void onClick(View v) { PrivacyTools.show(MainActivity.this); }

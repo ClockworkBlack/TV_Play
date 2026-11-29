@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.6)
+## Review against OWASP MASVS v2.1 (TV Play 3.7)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,21 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.7
+
+- **Log** (`TvLog`): app-private file, at most ~600 lines, excluded from backups, cleared by "Clear data → TV Play's
+  log". Links are logged without their `?query`/`#fragment` (where tokens live), also inside error messages. Never
+  sent anywhere; you copy or share it yourself.
+- **Hidden channel page** (`StreamFinder`): a WebView behind the channel screen with the browser's hardening (no
+  file/content access, no mixed content, Safe Browsing, no geolocation, third-party cookies as you set them). Pop-ups
+  are refused (`onCreateWindow` returns false), the page can't leave its site on its own (only its server links you
+  chose), ad hosts are blocked, and video and audio downloads are stopped as soon as their address is seen (silent,
+  almost no data). It's unloaded as soon as it's done, and when you leave the screen.
+- **Find channels** reads links from the page you choose (or a DuckDuckGo HTML search for words you type, which sends
+  those words to DuckDuckGo). Search redirect links are unwrapped; only http(s) links; nothing is added until you tick it.
+- **Open the page** opens the website for browsing only: no following, no automatic sending to the TV, and the page
+  isn't muted.
 
 ### Changed in 3.6
 

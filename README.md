@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.6.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.6.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.7.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.7.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -66,12 +66,21 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   straight away; while casting, the TV switches to the channel's video by itself once the page plays it (same
   connection). Hold a channel to rename, reorder, copy or remove it. Up to 50.
   **Channels play on** (under the Channels heading): a Chromecast TV you pick, the TV screen (cable, Wireless DeX or
-  Miracast), or ask each time. Set to a Chromecast TV, tapping a channel opens it, tries to start its video, and
-  casts it to that TV by itself.
+  Miracast), or ask each time. With a Chromecast TV (or while casting), tapping a channel changes the TV's channel
+  directly: a hidden page opens the site out of sight (on the channel's server), starts its video and sends the
+  video to the TV; the website never takes over the phone. Hold a channel for **Start on server…** (from the
+  servers found on its page), **Test this channel's servers** (the best can become its server, or play now), and
+  **Open its page on the phone**. **🔍 Find channels on a website** reads a site (or searches words such as team
+  names) and lists the links that look like games or streams; tick the ones to add.
 - **Servers:** on pages with server buttons ("Server 1", "Mirror 2"…), **🛰** switches server with one tap and the
-  TV follows. **⚡ Test which server is best now** tries each server (muted; the TV keeps playing) and ranks them by
+  TV follows. **⚡ Test which server is best now** tries each server (muted; the TV keeps playing; up to 8 s each,
+  measured in the background while the next one loads) and ranks them by
   whether they keep up with the stream's quality and how fast they start; **Use** picks one. **📌** makes a channel
   always start on a server, for when the usual one goes down.
+- **Log:** Tools → **🧾 Log** (also at the bottom of the TV Browser and in the server dialogs) shows what channels,
+  servers, the tester and casting did, and any errors, to copy or share when something doesn't work.
+- **Open the page** (Show on TV without a TV screen) opens the website on the phone to search and browse normally;
+  whatever plays on the TV is left alone.
 - **Getting around:** the blue **←** on a page goes to the TV Browser menu (the page keeps playing); the menu has
   **← Home** for TV Play's main screen and **Back to the page →**.
 - **Copy and paste links on the page:** hold a link to copy, open or share it (holding text still selects it). The
@@ -118,7 +127,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-91 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+98 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

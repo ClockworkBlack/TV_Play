@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 2.7)
+## Review against OWASP MASVS v2.1 (TV Play 2.8)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -59,6 +59,14 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 4. Notification could show page / video names on a lock screen set to hide sensitive content → public version.
 5. Emulator game list wasn't bounded → limits on count, location type and length.
 6. APKs carried an unnecessary old-style v1 (JAR) signature → modern v3 signature only (Android 11+ never uses v1).
+
+### Changed in 2.8
+
+- **Find the TV in Google Home** helper (Tools, browser remote, Privacy & data, and once after the first cast,
+  including YouTube). It names the TV TV Play casts to and opens Google's Google Home app (or its Play Store page) so
+  you can turn off "Let others control your cast media". Nothing is sent anywhere; TV Play can't change that setting
+  itself, only Google Home can. Casts TV Play starts are standard Cast sessions, so Google Home lists them like any other.
+  "Clear data → Chromecast" also resets the one-time tip.
 
 ### Changed in 2.7
 

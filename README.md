@@ -22,6 +22,10 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
   **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
   changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
+  **Google Home:** every cast TV Play starts (page videos and YouTube) is an ordinary Cast session, so the TV and what
+  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools, the browser
+  remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
+  turn off "Let others control your cast media" for it.
 - **YouTube on the TV without the YouTube app:** browse or search YouTube inside TV Play on the phone, then tap
   **Play on TV** or **Add to TV queue** on any video; the page stays open for the next pick. The TV's own YouTube app
   plays it (Chromecast TVs), and the remote's pause, skip, volume, stop and protection work as for other casts.
@@ -67,8 +71,8 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-48 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the UI,
+49 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 

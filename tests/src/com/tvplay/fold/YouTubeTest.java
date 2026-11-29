@@ -50,7 +50,7 @@ public class YouTubeTest {
 
     @Before public void setUp() throws Exception {
         app = RuntimeEnvironment.getApplication();
-        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).commit();
+        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
         lounge = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         lounge.createContext("/api/lounge/pairing/get_lounge_token_batch", ex -> {

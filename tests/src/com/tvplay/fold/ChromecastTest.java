@@ -42,7 +42,7 @@ public class ChromecastTest {
 
     @Before public void setUp() {
         app = RuntimeEnvironment.getApplication();
-        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).commit();
+        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
     }
 
@@ -236,6 +236,54 @@ public class ChromecastTest {
         assertTrue(sd.isShowing());
         sd.dismiss();
         Chromecast.stop();
+        c.pause().stop().destroy();
+    }
+
+    @Test public void googleHome_namesTheTv_opensGoogleHome_andHintsOnce() throws Exception {
+        String steps = GoogleHome.steps("Living Room TV");
+        assertTrue(steps.contains("“Living Room TV”"));
+        assertTrue(steps.contains("Recognition & sharing"));
+        assertTrue(steps.contains("Let others control your cast media"));
+        assertTrue(steps.contains("YouTube"));
+        assertTrue(GoogleHome.steps(null).contains("your TV"));
+
+        ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity a = c.get();
+        assertNotNull(a.getWindow().getDecorView().findViewWithTag("cc:home"));
+
+        // Not installed: the button offers the Play Store.
+        Chromecast.remember(a, new Chromecast.Device("Living Room TV", "127.0.0.1", 8009, null));
+        GoogleHome.show(a);
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertEquals("Get Google Home", d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).getText().toString());
+        d.dismiss();
+
+        // Installed: it opens Google Home itself.
+        installApp(GoogleHome.PACKAGE, "Google Home");
+        shadowOf(a).clearNextStartedActivities();
+        a.getWindow().getDecorView().findViewWithTag("cc:home").performClick();
+        d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(d.isShowing());
+        assertEquals("Open Google Home", d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).getText().toString());
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        Intent opened = shadowOf(a).getNextStartedActivity();
+        assertNotNull(opened);
+        assertEquals(GoogleHome.PACKAGE, opened.getComponent().getPackageName());
+
+        // First cast (video or YouTube) shows the steps once, never again.
+        Prefs.sp(app).edit().remove(GoogleHome.HINT_PREF).commit();
+        GoogleHome.hintOnce(a);
+        android.app.AlertDialog h = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(d, h);
+        assertTrue(h.isShowing());
+        h.dismiss();
+        GoogleHome.hintOnce(a);
+        assertSame(h, org.robolectric.shadows.ShadowDialog.getLatestDialog());
+
+        // Forgetting the Chromecast data brings the one-time tip back.
+        PrivacyTools.forgetChromecast(app);
+        assertFalse(Prefs.sp(app).getBoolean(GoogleHome.HINT_PREF, false));
         c.pause().stop().destroy();
     }
 

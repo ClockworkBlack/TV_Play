@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tvplay.fold"
-    android:versionCode="18"
-    android:versionName="2.7">
+    android:versionCode="19"
+    android:versionName="2.8">
 
     <!-- Rumble test for the controller. -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -40,6 +40,7 @@
         <package android:name="com.playstation.remoteplay" />
         <package android:name="com.gamepass" />
         <package android:name="com.nvidia.geforcenow" />
+        <package android:name="com.google.android.apps.chromecast.app" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

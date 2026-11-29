@@ -87,6 +87,7 @@ final class CastUi {
         Prefs.endSession(a); // a video on the TV isn't a game session
         Chromecast.cast(a, d, media.url, media.type, title);
         Ui.toast(a, "Sending to " + d.name + "…");
+        GoogleHome.hintOnce(a);
     }
 
     /** Plays a YouTube video on a TV you pick (always asks which TV). [after] gets the result. */
@@ -96,6 +97,7 @@ final class CastUi {
                 Prefs.endSession(a);
                 Ui.toast(a, "Opening YouTube on " + d.name + "…");
                 Chromecast.castYouTube(a, d, videoId, title, false, after);
+                GoogleHome.hintOnce(a);
             }
         });
     }

@@ -417,10 +417,15 @@ public class BrowserActivity extends Activity {
         castGuard.setTag("cc:guard");
         castBox.addView(castGuard, Ui.matchWrap(this, 8));
         TextView tvTip = Ui.text(this, "While protected, pause and skip with TV Play: changes from anywhere else, including the TV's own remote, are undone. "
-                + "Other phones can still see that something is casting (shown as “TV Play”). To hide your casts from them too: "
-                + "Google Home app → your TV → Settings → Recognition & sharing → turn off “Let others control your cast media”.", 12, Ui.SUB, false);
+                + "Other phones can still see that something is casting (shown as “TV Play”). To hide your casts from them too, turn off “Let others control your cast media” for this TV in Google Home (button below).", 12, Ui.SUB, false);
         tvTip.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), 0);
         castBox.addView(tvTip);
+        TextView gh = Ui.button(this, "🏠  Hide casts from other phones (Google Home)", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { GoogleHome.show(BrowserActivity.this); }
+        });
+        gh.setTextSize(14);
+        gh.setTag("cc:home");
+        castBox.addView(gh, Ui.matchWrap(this, 8));
         TextView sw = Ui.button(this, "📺  Switch TV", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { switchTv(); }
         });

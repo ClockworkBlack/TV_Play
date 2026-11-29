@@ -36,6 +36,9 @@ final class PrivacyTools {
                 .setPositiveButton("Clear data…", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { clearDialog(a); }
                 })
+                .setNeutralButton("Google Home", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { GoogleHome.show(a); }
+                })
                 .setNegativeButton("Close", null));
     }
 
@@ -83,7 +86,7 @@ final class PrivacyTools {
 
     static void forgetChromecast(Context c) {
         if (Chromecast.active()) Chromecast.stop();
-        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").apply();
+        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove(GoogleHome.HINT_PREF).apply();
     }
 
     private static void deleteContents(File dir) {

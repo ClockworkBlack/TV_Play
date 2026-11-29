@@ -599,8 +599,7 @@ public class MainActivity extends Activity {
 
     /** Phone-screen mirroring to a Chromecast TV goes through Google Home ("Cast my screen"). */
     private void mirrorPhone() {
-        Intent home = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.chromecast.app");
-        if (home != null && AudioCheck.start(this, home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
+        if (GoogleHome.installed(this) && GoogleHome.open(this)) {
             Ui.toast(this, "In Google Home, tap your TV, then “Cast my screen”. Then open the app you want.");
             return;
         }
@@ -608,13 +607,7 @@ public class MainActivity extends Activity {
                 .setMessage("Install Google's free Google Home app, open it, tap your TV and choose “Cast my screen”. Then open any app; the TV copies the phone.\n\n"
                         + "Tip: apps with a Cast icon (YouTube, Netflix, Spotify…) are better: the TV plays them by itself and your phone stays free.")
                 .setPositiveButton("Get Google Home", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface d, int w) {
-                        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.apps.chromecast.app"));
-                        if (!AudioCheck.start(MainActivity.this, i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) {
-                            AudioCheck.start(MainActivity.this, new Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.apps.chromecast.app")));
-                        }
-                    }
+                    @Override public void onClick(android.content.DialogInterface d, int w) { GoogleHome.open(MainActivity.this); }
                 })
                 .setNegativeButton("Close", null));
     }
@@ -1019,6 +1012,9 @@ public class MainActivity extends Activity {
         }));
         t.add(tool("tool:youtube", "▶  YouTube on the TV", new View.OnClickListener() {
             @Override public void onClick(View v) { BrowserActivity.openYouTube(MainActivity.this); }
+        }));
+        t.add(tool("tool:ghome", "🏠  Find the TV in Google Home", new View.OnClickListener() {
+            @Override public void onClick(View v) { GoogleHome.show(MainActivity.this); }
         }));
         t.add(tool("tool:privacy", "🔒  Privacy & data", new View.OnClickListener() {
             @Override public void onClick(View v) { PrivacyTools.show(MainActivity.this); }

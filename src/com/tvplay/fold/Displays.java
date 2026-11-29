@@ -9,7 +9,7 @@ import android.view.Display;
 
 import java.util.Locale;
 
-/** Finds the TV among the phone's displays. In Extend/DeX mode the TV is its own display. */
+/** Finds the TV among the phone's displays. With DeX (cable or Wireless DeX) the TV is its own display. */
 final class Displays {
     private Displays() {}
 

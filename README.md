@@ -5,28 +5,38 @@ An Android helper for playing games and showing apps or web pages on a TV from a
 
 It fixes the everyday annoyances of phone-to-TV gaming:
 
-- **Controller stops working on the TV game in DeX.** TV Play keeps the controller pointed at the game
-  (optional accessibility "Controller Guard", a Quick Settings tile and a shortcut to fix it in one tap).
-- **Sound plays on the phone instead of the TV.** Checks where audio is going and walks you through fixing it.
-- **Picture doesn't fill the TV.** Detects Mirror vs Extend mode and asks the TV for its best mode and low-latency (game) mode.
-- **Games and any app full screen on the TV**, while the phone stays free for other things. Works with emulators
-  (ARMSX2/AetherSX2, PPSSPP, RetroArch, Dolphin, DuckStation…) and any installed app.
-- **TV Browser:** a web page on the TV with a phone remote, ad/pop-up blocking that learns, and smooth typing.
-- **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself.
-- **Wireless DeX:** detects it and works like the cable; explains why Smart View screen mirroring can't keep things playing in the background.
-- **Picture check:** test patterns to set up overscan, sharpness and colour on the TV.
+- **Controller stops working on the TV game in DeX.** TV Play sends the controller back to the game: an optional
+  accessibility service ("Controller Guard") does it automatically; a Quick Settings tile, a home-screen shortcut
+  and a double-tap on the black phone screen during games do it by hand.
+- **Sound plays on the phone or a wired controller instead of the TV.** Checks where game sound goes, plays a test
+  chime on the TV, and walks you through fixing it.
+- **Picture doesn't fill the TV.** Tells DeX (the TV gets its own screen) apart from Screen mirroring, picks the TV's
+  best resolution and refresh rate, and turns on the TV's low-lag game mode (ALLM) during games when the TV offers it.
+- **Games and any app full screen on the TV**, while the phone stays free for other things. Game files open straight
+  into the game in ARMSX2, NetherSX2 (AetherSX2) and PPSSPP. Other emulators and game-streaming apps (RetroArch, Dolphin,
+  DuckStation, Lemuroid, Moonlight, Steam Link, PS Remote Play, Xbox Game Pass, GeForce NOW) are offered when installed,
+  and **+ Add app** puts any other app on the list.
+- **TV Browser:** a web page on the TV with a phone remote (touchpad, typing, controller support), ad and pop-up
+  blocking that learns, and saved pages.
+- **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
+  the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
+- **Wireless DeX:** with a Miracast TV, works like the cable. Explains why Smart View screen mirroring can't keep things
+  playing in the background, and what to use instead.
+- **Picture check:** six test patterns for overscan, aspect ratio, colour, dark and bright detail, and sharpness.
 
-TV Play doesn't include games or emulators. Use games you own.
+TV Play doesn't include games, BIOS files or emulators. Use games you own.
 
 ## Requirements
 
-- Android 11+ (minSdk 30, targetSdk 36). Best on Samsung phones with DeX.
-- For the cable setup: a USB-C hub with HDMI out. DeX set to **Extend**, not Mirror.
+- Android 11 or newer (minSdk 30, targetSdk 36). Best on Samsung phones with DeX.
+- For the cable setup: a USB-C hub with HDMI out, with **DeX** on (not Screen mirroring).
+- Wireless DeX needs a TV that supports Miracast screen mirroring. The Chromecast button needs a TV with Chromecast built in.
 - Optional: a PS5 DualSense (Bluetooth or USB), an emulator such as ARMSX2.
 
 ## Build
 
-No Gradle. Needs a JDK (17+) and the Android SDK (`platforms;android-36`, `build-tools;36.x`).
+No Gradle. Needs a JDK 17 or 21 (tested with 21), `zip`, and the Android SDK with `platforms;android-36` and
+`build-tools;36.x` (the newest installed build-tools is used).
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
@@ -34,7 +44,8 @@ export ANDROID_HOME=/path/to/android-sdk
 ```
 
 - The ad/pop-up blocklists ship in `assets/`, unmodified, with their licenses (see [Credits](#credits)).
-  `scripts/fetch-blocklists.sh` updates them; the app also refreshes them itself every few days.
+  `scripts/fetch-blocklists.sh` updates the bundled copies (needs `curl`). In the app they only update when you tap
+  **Update block list** (in **Show a web page on the TV**); TV Play never updates them on its own.
 - Signing: with no settings, `build.sh` creates a personal key in `keystore/` (git-ignored) with a random password.
   **Keep that folder**: Android only installs an update over an existing install if it's signed with the same key.
   To use your own key, set `TVPLAY_KEYSTORE`, `TVPLAY_KEY_ALIAS`, `TVPLAY_STORE_PASS` (and `TVPLAY_KEY_PASS` if different).
@@ -43,14 +54,15 @@ Install with `adb install -r build/TVPlay.apk`, or copy the APK to the phone and
 
 ## Tests
 
-Robolectric tests run on a computer, no phone needed (Maven, network on the first run):
+Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on the first run):
 
 ```bash
 tests/run-tests.sh
 ```
 
-They cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV), the UI, and the security fixes. Screenshots go to `tests/build/pics`.
+42 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV), the UI, and the security fixes (`SecurityTest`).
+Screenshots go to `tests/build/pics`.
 
 ## Permissions and privacy
 
@@ -62,10 +74,16 @@ the Chromecast protocol (against a fake TV), the UI, and the security fixes. Scr
 | Vibrate | Controller rumble test |
 | Accessibility (optional, you turn it on) | Controller Guard: sees game-controller button presses (not keyboard typing) during a TV session to send them back to the game |
 
-TV Play has no accounts, analytics, ads or trackers. The only network requests it makes on its own are the blocklist
-updates (every few days) from GitHub (StevenBlack/hosts and HaGeZi). Everything else is what you browse or cast.
-Settings stay on the phone and are excluded from cloud backup. **Tools → Privacy & data** shows what's kept and
-clears it (cookies and logins, site data, history, saved lists). Passwords typed from the phone are hidden as you type.
+TV Play can also see which installed apps have a launcher icon, to offer them in **+ Add app**.
+
+TV Play has no accounts, analytics, ads or trackers, and sends nothing to the developer. It never goes online on its
+own: it only connects when you use a feature: the pages you open (with the system WebView's Google Safe Browsing
+checks), looking for Chromecast TVs on your Wi-Fi, sending a video to the TV you pick, and downloading the ad-blocking
+lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**.
+
+Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it
+(cookies and logins, site data, cache and history, saved lists, the last Chromecast TV). When a TV page's password box is
+selected, what you type on the phone is hidden and the keyboard doesn't learn it; **Hide typing** does the same by hand.
 
 Security: reviewed against all 24 OWASP MASVS v2.1 controls; results, trade-offs and fixes are in [SECURITY.md](SECURITY.md).
 

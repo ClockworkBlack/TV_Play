@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and signs TV Play without Gradle: aapt2 -> javac -> d8 -> zipalign -> apksigner.
 #
-# Needs: JDK 17+, Android SDK with platforms;android-36 and build-tools (36.x).
+# Needs: JDK 17 or 21 (tested with 21), zip, Android SDK with platforms;android-36 and build-tools (36.x).
 #   ANDROID_HOME (or ANDROID_SDK_ROOT)  path to the SDK                      (required)
 #   BUILD_TOOLS                         build-tools version, e.g. 36.1.0    (default: newest installed)
 #
@@ -29,9 +29,9 @@ JAR="$SDK/platforms/android-36/android.jar"
 OUT="$P/build"
 
 # Ad/pop-up blocklists ship in assets/ (see THIRD_PARTY_NOTICES.md). If they're missing, fetch them;
-# if that fails (offline), the app downloads them itself on first use.
+# if that fails (offline), the APK has no bundled lists and the user taps "Update block list" in the app.
 if [ ! -s "$P/assets/adhosts.txt" ] || [ ! -s "$P/assets/popuphosts.txt" ]; then
-  "$P/scripts/fetch-blocklists.sh" || echo "!! Couldn't fetch blocklists; the app will download them on first use."
+  "$P/scripts/fetch-blocklists.sh" || echo "!! Couldn't fetch blocklists; the APK will rely on \"Update block list\" in the app."
 fi
 mkdir -p "$P/assets"
 

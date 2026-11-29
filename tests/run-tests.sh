@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the Robolectric tests (no phone needed). Needs: JDK 17+, Maven, ANDROID_HOME, network on first run.
+# Runs the Robolectric tests (no phone needed). Needs: JDK 17+ (tested with 21), Maven, ANDROID_HOME, network on first run.
 #   tests/run-tests.sh            build the app if needed, then run every test
 # Screenshots from the picture tests land in tests/build/pics.
 set -euo pipefail

@@ -354,7 +354,7 @@ public class MainActivity extends Activity {
         renderApps();
         renderTools(tv);
         footer.setText(Device.model() + " · " + Device.oneUiLabel() + " · Android " + android.os.Build.VERSION.RELEASE
-                + " · TV Play 1.5 · Controller Guard " + (Device.guardEnabled(this) ? "on" : "off"));
+                + " · TV Play " + Device.appVersion(this) + " · Controller Guard " + (Device.guardEnabled(this) ? "on" : "off"));
 
         if (focusTag != null) {
             View again = content.findViewWithTag(focusTag);
@@ -415,22 +415,22 @@ public class MainActivity extends Activity {
         if (tv != null) {
             boolean wl = TvQuality.isWireless(tv);
             String best = TvQuality.modeText(TvQuality.bestMode(tv));
-            card.addView(statusRow("st:tv", Ui.GREEN, wl ? "TV connected wirelessly" : "TV connected · Extend mode",
+            card.addView(statusRow("st:tv", Ui.GREEN, wl ? "TV connected wirelessly" : "TV connected · own screen (DeX)",
                     Displays.name(tv) + " · " + Displays.describe(tv)
                             + "\nBest picture: " + best + (TvQuality.gameModeSupported(tv) ? " · TV Game Mode during games" : "")
                             + (wl ? "\nWi-Fi adds a little lag; the cable is best for games." : ""), "Details",
                     new View.OnClickListener() { @Override public void onClick(View v) { tvInfo(tv); } }));
         } else if (Displays.mirroring(this)) {
             card.addView(statusRow("st:tv", Ui.YELLOW, "Casting by mirroring (Smart View)",
-                    "The TV only copies the phone, so nothing can keep playing there while you use other apps. Use the DeX tile (Wireless DeX) for a separate TV screen.", "How",
+                    "The TV only copies the phone, so nothing can keep playing there while you use other apps. Use Wireless DeX in Quick settings for a separate TV screen.", "How",
                     new View.OnClickListener() { @Override public void onClick(View v) { Cast.open(MainActivity.this); } }));
         } else if (hdmi != null) {
-            card.addView(statusRow("st:tv", Ui.YELLOW, "TV connected in Mirror mode",
-                    "Mirror copies the Fold's screen, so a 16:9 TV gets black bars. Switch to Extend.", "How",
+            card.addView(statusRow("st:tv", Ui.YELLOW, "TV connected in Screen mirroring",
+                    "Mirroring copies the Fold's screen, so a 16:9 TV gets black bars. Switch to DeX so the TV gets its own screen.", "How",
                     new View.OnClickListener() { @Override public void onClick(View v) { Help.extend(MainActivity.this); } }));
         } else {
             card.addView(statusRow("st:tv", Ui.RED, "No TV found",
-                    "Cable: USB-C hub HDMI → TV, hub → phone. Or wirelessly: the DeX tile (Wireless DeX).", "Connect",
+                    "Cable: USB-C hub HDMI → TV, hub → phone. Or wirelessly: Wireless DeX in Quick settings.", "Connect",
                     new View.OnClickListener() { @Override public void onClick(View v) { connectChoice(); } }));
         }
 
@@ -904,7 +904,19 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** Every app on the phone, with a search box. Tap to add it to "Apps on the TV". */
+    /** Scrolls the list so the tile with [tag] is on screen and focuses it (so the controller lands on it too). */
+    private void showTile(final String tag) {
+        content.post(new Runnable() {
+            @Override public void run() {
+                View t = content.findViewWithTag(tag);
+                if (t == null) return;
+                t.requestRectangleOnScreen(new android.graphics.Rect(0, 0, t.getWidth(), t.getHeight()), true);
+                if (t.isFocusable()) t.requestFocus();
+            }
+        });
+    }
+
+    /** Every app on the phone, with a search box. Tap to add it to "Games & apps on the TV". */
     private void pickApp() {
         PackageManager pm = getPackageManager();
         Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -961,6 +973,7 @@ public class MainActivity extends Activity {
                 Ui.toast(MainActivity.this, "Added " + shown.get(pos)[0] + ". Tap it to open it on the TV.");
                 if (dlg[0] != null) dlg[0].dismiss();
                 refresh();
+                showTile("app:" + pkg);
             }
         });
         dlg[0] = Ui.show(Ui.dialog(this).setTitle("Add any app to the TV").setView(box).setNegativeButton("Cancel", null));
@@ -1077,9 +1090,9 @@ public class MainActivity extends Activity {
     private void fixControllerNow() {
         if (GameLauncher.refocus(this)) Ui.toast(this, "Controller sent back to the TV game");
         else if (Displays.findTv(this) == null) Ui.toast(this, Displays.mirroring(this)
-                ? "The TV only mirrors the phone. Use the DeX tile (Wireless DeX) for a separate TV screen."
-                : "No TV screen found. Is DeX set to Extend?");
-        else Ui.toast(this, "Start a game with Play first, then this button can bring the controller back to it.");
+                ? "The TV only mirrors the phone. Use Wireless DeX in Quick settings for a separate TV screen."
+                : "No TV screen found. Is DeX on (not Screen mirroring)?");
+        else Ui.toast(this, "Start a game from TV Play first, then this button can bring the controller back to it.");
     }
 
     private void openBlackScreen() {

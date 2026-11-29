@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 2.4)
+## Review against OWASP MASVS v2.1 (TV Play 2.5)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -24,20 +24,20 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 | **STORAGE-1** Stores sensitive data securely | ✅ | No credentials or personal data of its own. Settings live in app-private storage (`MODE_PRIVATE`). Website logins are the WebView's own cookie store. |
 | **STORAGE-2** Prevents leakage of sensitive data | ✅ | No logging. No cloud backup (Android 11 rules + Android 12+ extraction rules). No external storage. Passwords typed for a TV page are masked, never learned by the keyboard, and the screen is blocked from screenshots and the recent-apps preview while they're shown. Notifications have a lock-screen version without page or video names. Web pages can't read the phone's files. |
 | **CRYPTO-1** Strong, current cryptography | ➖ | No custom cryptography. Network encryption is the platform's TLS. |
-| **CRYPTO-2** Key management | ➖ | No keys in the app. The release signing key is kept out of the repository; builds use v3 APK signing with a 3072-bit RSA key. |
+| **CRYPTO-2** Key management | ➖ | No keys in the app. Signing keys are kept out of the repository; `build.sh` creates a 3072-bit RSA key with a random password (or uses yours) and signs with APK Signature Scheme v3. |
 | **AUTH-1/2/3** Authentication | ➖ | No accounts, logins or local lock. Website logins are handled by the sites themselves. |
 | **NETWORK-1** Secures all network traffic | ⚠️ | `network_security_config.xml`: encrypted traffic only (the TV Browser follows it too) and only the system's trusted certificates, so certificates installed by a user or a device-management profile aren't trusted. HTTPS pages can't load plain-HTTP parts. **Trade-off:** Chromecast's protocol uses device certificates no public authority signs, so the Cast connection can't verify the TV's identity (same as other open-source Cast senders). Mitigation: TV Play only connects to local-network addresses, and only sends the video address. |
-| **NETWORK-2** Identity pinning for the developer's own endpoints | ➖ | There are none. The only fixed endpoint is public blocklists on GitHub over HTTPS, validated on download (size, entry count, atomic replace). |
+| **NETWORK-2** Identity pinning for the developer's own endpoints | ➖ | There are none. The only fixed endpoint is the public blocklists on GitHub over HTTPS, downloaded only when you tap **Update block list**, and validated (size, entry count, atomic replace). |
 | **PLATFORM-1** Uses IPC securely | ✅ | Only the launcher screen and home-screen shortcut / Quick Settings targets are exported, and none of them read data from the calling app. The accessibility service and tile need system-only permissions. The web page, background service and internal screens aren't exported. All `PendingIntent`s are immutable and explicit. No content providers or broadcast receivers. Game files are only shared with an emulator (read-only grant) when you picked them yourself. |
 | **PLATFORM-2** Uses WebViews securely | ⚠️ | No JavaScript bridge. File and content access off. Safe Browsing on (default). Bad certificates refused (default). Camera, microphone and location requests denied; only protected-video (DRM) playback allowed. Downloads blocked. Only `http`/`https`/`about` navigation (no `intent:`, `market:` or `data:`). Never shown over the phone's lock screen. Text typed from the phone is passed to pages as an escaped string. **Trade-off:** JavaScript and third-party cookies are on, because video sites need them. |
 | **PLATFORM-3** Uses the UI securely | ✅ | Password masking and screenshot blocking as above. Android 12+ blocks touches through untrusted overlays system-wide. Clear explanation before the accessibility setting is opened. |
-| **CODE-1** Requires an up-to-date platform | ⚠️ | Targets the newest Android (API 36) and gets all its protections. Minimum is Android 11 (API 30), which no longer gets security updates. Raising it would drop older phones; see "Recommendations". |
-| **CODE-2** Enforces app updates | ➖ | Distributed as an open-source APK with no server to enforce updates. Releases are published on GitHub. |
+| **CODE-1** Requires an up-to-date platform | ⚠️ | Targets Android 16 (API 36), so newer phones get all of its protections. **Android 11 (API 30) stays supported on purpose** so older phones can still use TV Play, even though Android 11 no longer gets security updates. TV Play's own protections (above) work the same on every supported version. |
+| **CODE-2** Enforces app updates | ➖ | Open source with no server to enforce updates. New versions come as source on GitHub; build and install the new APK over the old one (same signing key). |
 | **CODE-3** No components with known vulnerabilities | ✅ | No third-party code libraries (plain Java and the Android SDK only). Test-only libraries (Robolectric, JUnit) never ship in the APK. Bundled data: two blocklists (see THIRD_PARTY_NOTICES.md). |
 | **CODE-4** Validates and sanitizes untrusted input | ✅ | Chromecast messages: size-limited (1 MB), parsed as JSON only. Devices on the network: literal local addresses only. Blocklists: HTTPS, 40 MB / 2 million entries max, sanity-checked. Emulator game list (from another app): max 500 entries, only `content:`/`file:` locations, length-limited. Typed text into pages: JSON-escaped. |
 | **RESILIENCE-1…4** Root/tamper/analysis defenses | ➖ | Open-source app with no secrets, payments or server to protect. MASVS treats these as defense-in-depth for high-value apps. |
 | **PRIVACY-1** Minimizes access to sensitive data | ✅ | No location, contacts, camera, microphone, storage or phone permissions. The accessibility service only acts on game-controller buttons during a TV session and only looks at which app is in front, never screen text. App list visibility (launcher apps) is only used for the "Add app" picker. |
-| **PRIVACY-2** Prevents identification of the user | ✅ | No device or advertising IDs, no analytics, no accounts, nothing sent to the developer. |
+| **PRIVACY-2** Prevents identification of the user | ✅ | No device or advertising IDs, no analytics, no accounts, nothing sent to the developer. No background network activity: the app only goes online when you use a feature. |
 | **PRIVACY-3** Transparent about data use | ✅ | In-app **Tools → Privacy & data** says what's kept and what's sent; README "Permissions and privacy"; accessibility disclosure before setup. |
 | **PRIVACY-4** User control over their data | ✅ | **Privacy & data → Clear data**: browsing data (cookies and logins, site storage, cache, history), TV Browser lists, last Chromecast TV. Also in the browser remote. |
 
@@ -48,7 +48,7 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK: not debuggable, not test-only, cleartext off, backups off, v3 signature.
 
-### Fixed in this review (2.4)
+### Fixed in the 2.4 review
 
 1. Passwords typed in the browser remote were shown in clear and could be learned by the keyboard → masked
    automatically when the TV page's focused field is a password (plus a manual "Hide typing"), incognito keyboard,
@@ -60,6 +60,11 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 5. Emulator game list wasn't bounded → limits on count, location type and length.
 6. APKs carried an unnecessary old-style v1 (JAR) signature → modern v3 signature only (Android 11+ never uses v1).
 
+### Changed in 2.5
+
+- Ad-blocking lists are updated **only** when you tap **Update block list**; there are no automatic downloads.
+  TV Play now makes no network connections on its own.
+
 Earlier (2.2): browser over the phone's lock screen, WebView file access, `data:` navigation, Chromecast to non-local
 addresses, blocklist size cap, cloud backups.
 
@@ -68,22 +73,23 @@ addresses, blocklist size cap, cloud backups.
 - **Chromecast identity:** someone already on your Wi-Fi could pretend to be a TV and receive what you cast
   (a video address, which may include a sign-in token for that video). Fully verifying Cast devices needs
   Google's device-authentication chain, which TV Play doesn't implement.
-- **Exported shortcut screens:** another app could open "Fix controller", "Controller test", "Browser remote" or
-  "Stop Chromecast". None of them accept data, so the most it could do is bring the game back to the front or stop a cast.
+- **Exported shortcut screens:** another app could open "Fix controller", "Test controller", "TV Browser" or
+  "Stop Chromecast" (the home-screen shortcuts). None of them accept data, so the most it could do is bring the game back to the front or stop a cast.
   They stay exported so home-screen shortcuts keep working on every launcher.
 - **JavaScript and third-party cookies** in the TV Browser, needed by video sites.
 - **Password fields inside another site's frame** (for example an embedded sign-in box) can't be detected from the page;
   use **Hide typing** for those.
 
-### Recommendations
+### Decisions and recommendations
 
-- Consider raising the minimum Android version (for example to Android 13 / API 33) once older phones don't matter;
-  older Android versions no longer get security patches.
-- Sign releases with a key kept offline, and publish the certificate's SHA-256 with each GitHub release so users can verify APKs
+- **Android 11 support is kept** (minimum API 30), so older phones can still use TV Play. Android 11 no longer gets
+  system security patches, so on those phones keeping the phone's own software as up to date as possible matters more
+  than anything an app can do.
+- If you publish APKs (for example as GitHub Releases), sign them with a key kept offline and publish the certificate's SHA-256 next to them so users can verify them
   (`apksigner verify --print-certs TVPlay.apk`).
 
 ### How to check
 
-- `tests/run-tests.sh` runs 41 tests, including `SecurityTest` (password masking, clear data, network policy,
-  lock-screen notification, untrusted input limits) and the earlier security tests in `ChromecastTest`.
+- `tests/run-tests.sh` runs 42 tests, including `SecurityTest` (password masking, clear data, network policy,
+  lock-screen notification, untrusted input limits, no automatic list updates) and the earlier security tests in `ChromecastTest`.
 - Android lint with its security checks reports no errors.

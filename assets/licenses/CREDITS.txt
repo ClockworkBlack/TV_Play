@@ -2,8 +2,9 @@ TV Play - credits and licenses for the ad blocker
 =================================================
 
 TV Play's ad and pop-up blocking uses two community blocklists. They are included
-unmodified (assets/adhosts.txt and assets/popuphosts.txt) and the app refreshes them
-from the same addresses every few days. Thank you to their maintainers and contributors.
+unmodified (assets/adhosts.txt and assets/popuphosts.txt). They only update when you tap
+"Update block list" (it downloads from the same addresses); TV Play never updates them on its own.
+Thank you to their maintainers and contributors.
 
 
 1. StevenBlack/hosts  (assets/adhosts.txt)

@@ -365,6 +365,17 @@ public class ChromecastTest {
         assertTrue(gpl.length() > 30000);
         g.dismiss();
         assertTrue(Credits.read(a, Credits.MIT_STEVENBLACK).contains("Steven Black"));
+        // The version on the main screen comes from the manifest, never a hard-coded number.
+        try {
+            java.lang.reflect.Field ff = MainActivity.class.getDeclaredField("footer");
+            ff.setAccessible(true);
+            String foot = ((TextView) ff.get(a)).getText().toString();
+            String v = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+            assertNotNull(v);
+            assertTrue(foot, foot.contains("TV Play " + v + " "));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
         mc.pause().stop().destroy();
 
         ActivityController<BrowserActivity> bc = Robolectric.buildActivity(BrowserActivity.class).setup();

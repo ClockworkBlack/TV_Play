@@ -17,7 +17,7 @@ import java.util.Locale;
  *
  * - Wired HDMI: the TV's full resolution at 60 Hz (what PS2/PSP games and most video run at; avoids
  *   judder from odd refresh rates). If 60 Hz isn't offered at full resolution, the highest refresh there.
- * - Wireless (Wireless DeX / Smart View): 1080p at 60 Hz at most, because Wi-Fi can't carry more without
+ * - Wireless (Wireless DeX): 1080p at 60 Hz at most, because Wi-Fi can't carry more without
  *   stutter and lag.
  * - Game Mode / ALLM: requested while a game runs, so the TV skips its slow picture processing.
  */

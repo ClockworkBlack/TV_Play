@@ -88,6 +88,16 @@ final class Device {
         return false;
     }
 
+    /** This app's version name (from the manifest), e.g. "2.5". */
+    static String appVersion(android.content.Context c) {
+        try {
+            String v = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            return v == null ? "?" : v;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
     static String model() {
         String m = Build.MODEL == null ? "" : Build.MODEL;
         String u = m.toUpperCase(Locale.ROOT);

@@ -33,17 +33,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 3. Learned sites: when a page throws a pop-up or a forced redirect at you, the site it tried to send
  *    you to is added automatically, so its ads are blocked from then on, on every site.
  *
- * Both downloaded lists ship inside the app and refresh themselves every few days.
+ * Both lists ship inside the app. They are only updated when you tap "Update block list"; never on their own.
  */
 final class AdBlock {
     private AdBlock() {}
 
-    /** Bundled file, where to refresh it from, and whether entries cover subdomains. */
+    /** Bundled file, where "Update block list" downloads it from, and whether entries cover subdomains. */
     private static final String[][] SOURCES = {
             {"adhosts.txt", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "exact"},
             {"popuphosts.txt", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/popupads-onlydomains.txt", "wildcard"},
     };
-    static final long AUTO_UPDATE_EVERY_MS = 3L * 24 * 60 * 60 * 1000;
 
     /** Ad, pop-under and tracker networks; also block their subdomains. */
     private static final String[] NETWORKS = {
@@ -109,10 +108,13 @@ final class AdBlock {
 
     private static SharedPreferences sp(Context c) { return Prefs.sp(c); }
 
-    /** Loads the lists in the background (once), then refreshes them if they're old. */
+    /**
+     * Loads the lists in the background (once): the last ones you downloaded with "Update block list",
+     * otherwise the ones bundled with the app. Never downloads anything by itself.
+     */
     static void init(final Context ctx) {
         final Context c = ctx.getApplicationContext();
-        if (loaded) { autoUpdate(c); return; }
+        if (loaded) return;
         if (loading) return;
         loading = true;
         loadLearned(c);
@@ -134,7 +136,6 @@ final class AdBlock {
                     loaded = true;
                     loading = false;
                 }
-                autoUpdate(c);
             }
         }, "tvplay-adblock").start();
     }
@@ -277,16 +278,10 @@ final class AdBlock {
 
     static long lastUpdate(Context c) { return sp(c).getLong("ad.updated", 0L); }
 
-    /** Refresh the lists in the background if they're older than a few days. Quiet; no UI. */
-    static void autoUpdate(Context ctx) {
-        final Context c = ctx.getApplicationContext();
-        if (updating || System.currentTimeMillis() - lastUpdate(c) < AUTO_UPDATE_EVERY_MS) return;
-        if (sp(c).getLong("ad.tried", 0L) > System.currentTimeMillis() - 6L * 60 * 60 * 1000) return; // failed recently
-        sp(c).edit().putLong("ad.tried", System.currentTimeMillis()).apply();
-        update(c, null);
-    }
+    /** True while a download you started is running. */
+    static boolean isUpdating() { return updating; }
 
-    /** Downloads the newest lists. [cb] (may be null) is called on the main thread. */
+    /** Downloads the newest lists. Only called when you tap "Update block list". [cb] (may be null) runs on the main thread. */
     static void update(final Context ctx, final Done cb) {
         final Context c = ctx.getApplicationContext();
         final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());

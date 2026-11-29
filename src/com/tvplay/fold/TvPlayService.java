@@ -46,7 +46,6 @@ public class TvPlayService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             post();
-            AdBlock.autoUpdate(TvPlayService.this); // keeps the ad lists fresh (checks are cheap; downloads every few days)
             if (!Prefs.session(TvPlayService.this).active && TvBrowserActivity.current() == null && !Chromecast.active()
                     && !Prefs.background(TvPlayService.this)) {
                 stopSelf();

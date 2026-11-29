@@ -211,7 +211,7 @@ public class BrowserActivity extends Activity {
         box.addView(pagesBox);
 
         TextView tip = Ui.text(this, "Tip: press Home any time and use other apps; the page keeps playing on the TV. Stop it from the TV Play notification or with “Close on TV”.\n\n"
-                + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll.\n\n"
+                + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll, L1 / R1 = back / forward, Options = open a page the blocker stopped.\n\n"
                 + "Ad blocker: stops known ad sites, pop-up windows and pages that try to send you somewhere else. If a click does nothing on a page full of ads, the ad ate that click; click again. If it blocks a page you wanted, tap “Open blocked page”.\n\n"
                 + "Some streaming services only play in their own app or in Chrome; use “Open in Chrome instead” for those.",
                 13, Ui.SUB, false);
@@ -282,8 +282,8 @@ public class BrowserActivity extends Activity {
             visibleIf(remoteBox, true);
             lastTitle = t;
         } else if (tv == null) {
-            setIfChanged(nowOn, Displays.mirroring(this) ? "Mirroring only (Smart View): the TV copies the phone. Use the DeX tile for a separate TV screen, or Chromecast below for videos."
-                    : "No TV screen connected. Plug in the hub (DeX set to Extend), or use Chromecast below for videos.");
+            setIfChanged(nowOn, Displays.mirroring(this) ? "Screen mirroring only (Smart View): the TV copies the phone. Use Wireless DeX in Quick settings for a separate TV screen, or Chromecast below for videos."
+                    : "No TV screen connected. Plug in the hub (with DeX on, not Screen mirroring), or use Chromecast below for videos.");
             if (nowOn.getCurrentTextColor() != Ui.YELLOW) nowOn.setTextColor(Ui.YELLOW);
             visibleIf(remoteBox, false);
         } else {
@@ -295,9 +295,10 @@ public class BrowserActivity extends Activity {
 
     private String updatedText() {
         long t = AdBlock.lastUpdate(this);
-        if (t <= 0) return "lists update themselves every 3 days";
+        if (t <= 0) return "using the lists that came with TV Play; tap “Update block list” for newer ones";
         long days = (System.currentTimeMillis() - t) / (24L * 60 * 60 * 1000);
-        return "lists updated " + (days <= 0 ? "today" : days == 1 ? "yesterday" : days + " days ago") + ", next update is automatic";
+        return "lists updated " + (days <= 0 ? "today" : days == 1 ? "yesterday" : days + " days ago")
+                + "; they only update when you tap “Update block list”";
     }
 
     private static final java.util.regex.Pattern ADDY = java.util.regex.Pattern.compile(
@@ -475,7 +476,7 @@ public class BrowserActivity extends Activity {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (typed != null) i.putExtra(TvBrowserActivity.EXTRA_URL, typed);
         startActivity(i);
-        Ui.toast(this, "Start the video on the page (tap ▶). Then tap the blue “Send this video to the TV” bar.");
+        Ui.toast(this, "Start the video on the page (tap ▶). Then tap the blue “Chromecast: send this video to the TV” bar.");
     }
 
     private void show(final String url) {
@@ -505,7 +506,7 @@ public class BrowserActivity extends Activity {
     private void mirrorChoice(final String url) {
         Ui.show(Ui.dialog(this).setTitle("The TV is copying your phone")
                 .setMessage("You're casting with screen mirroring (Smart View asked “app or whole screen”). The TV just shows a copy of the phone, so a page can't keep playing there while you use other apps.\n\n"
-                        + "To stream in the background: stop Smart View, then swipe down twice and tap the DeX tile (not Smart View) and pick your TV. That's Wireless DeX: the TV gets its own screen and TV Play works like with the cable.\n\n"
+                        + "To stream in the background: stop Smart View, then swipe down twice, tap Wireless DeX (not Smart View), pick your TV and tap Start now. The TV gets its own screen and TV Play works like with the cable.\n\n"
                         + "Or watch it now by showing the page full screen on the phone; the mirror puts it on the TV, but you can't use other apps meanwhile.")
                 .setPositiveButton("How to switch to DeX", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) { Cast.open(BrowserActivity.this); }

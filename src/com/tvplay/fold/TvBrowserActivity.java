@@ -451,7 +451,7 @@ public class TvBrowserActivity extends Activity {
     private void castNow() {
         CastMedia.Found f = bestMedia();
         if (f == null) {
-            show("Start the video on the page first (tap its ▶). If there are several players, pick one.", 3500);
+            show("Start the video on the page first (tap its ▶). If there are several videos, press and hold this bar to pick one.", 3500);
             return;
         }
         castMedia(f);
@@ -680,7 +680,6 @@ public class TvBrowserActivity extends Activity {
         pendingLearned = learnedIt ? site : null;
         show("Blocked a jump to " + site + (learnedIt ? " (now on your block list)" : "")
                 + "   ·   Wanted it? Press Options, or “Open blocked page” on the phone", 4500);
-        AdBlock.autoUpdate(this);
     }
 
     /** Opens the pop-up in a hidden, script-free view just long enough to see where it goes. */

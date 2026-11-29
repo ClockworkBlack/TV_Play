@@ -12,12 +12,14 @@ final class Help {
     private Help() {}
 
     static void extend(final Activity a) {
-        Ui.show(Ui.dialog(a).setTitle("Switch the TV to Extend")
-                .setMessage("Mirror copies the Fold's screen. The Fold's screens aren't 16:9 (the inside one is almost square), so the TV shows black bars. Extend gives the TV its own full 16:9 screen.\n\n"
-                        + "• Swipe down and tap the DeX tile, or\n"
-                        + "• Settings → Connected devices → Samsung DeX → Connected display → Extend\n"
-                        + "(names can differ slightly between One UI versions)\n\n"
-                        + "Then come back and tap Play.")
+        Ui.show(Ui.dialog(a).setTitle("Give the TV its own screen (DeX)")
+                .setMessage("Screen mirroring copies the Fold's screen. The Fold's screens aren't 16:9 (the inside one is almost square), so the TV shows black bars. DeX gives the TV its own full 16:9 screen.\n\n"
+                        + "With the hub plugged in:\n"
+                        + "• Swipe down twice and tap DeX in Quick settings, or\n"
+                        + "• Settings → Connected devices → Samsung DeX → Connected display, and choose DeX instead of Screen mirroring.\n"
+                        + "After a One UI update the phone may start in Screen mirroring again; switch it back the same way.\n"
+                        + "(Names can differ slightly between One UI versions.)\n\n"
+                        + "Then come back to TV Play and start your game.")
                 .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { AudioCheck.start(a, new Intent(Settings.ACTION_SETTINGS)); }
                 }).setNegativeButton("OK", null));

@@ -3,7 +3,8 @@
 TV Play's own code uses no third-party libraries. The ad blocker ships two community blocklists,
 included **unmodified** in `assets/` with their licenses in `assets/licenses/`. Both are packaged into the APK,
 and the app shows these credits under **Tools → Credits & licenses** and in the browser remote.
-The app refreshes the lists from the same addresses every few days; `scripts/fetch-blocklists.sh` updates the copies here.
+The lists are only updated by hand: in the app with **Update block list** (downloads from the same addresses), and in
+this repository with `scripts/fetch-blocklists.sh`. TV Play never updates them on its own.
 
 Thank you to the maintainers and contributors of these projects.
 

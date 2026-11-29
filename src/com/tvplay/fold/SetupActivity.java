@@ -61,9 +61,9 @@ public class SetupActivity extends Activity {
         boolean guard = Device.guardEnabled(this);
 
         step(tv != null ? Ui.GREEN : (hdmi != null ? Ui.YELLOW : Ui.DIM),
-                "1. Fill the whole TV: use Extend",
+                "1. Fill the whole TV: use DeX, not Screen mirroring",
                 tv != null ? "Done. The TV is its own screen (" + Displays.describe(tv) + ")."
-                        : hdmi != null ? "The TV is in Mirror mode, which can't fill a 16:9 TV from the Fold's screen shape. Switch DeX to Extend."
+                        : hdmi != null ? "The TV is in Screen mirroring, which can't fill a 16:9 TV from the Fold's screen shape. Switch to DeX so the TV gets its own screen."
                         : "Connect the TV first (USB-C hub HDMI → TV).",
                 "How to switch", new View.OnClickListener() { @Override public void onClick(View v) { Help.extend(SetupActivity.this); } },
                 "Hub setup", new View.OnClickListener() { @Override public void onClick(View v) { Help.hub(SetupActivity.this); } });

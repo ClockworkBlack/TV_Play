@@ -254,7 +254,7 @@ final class GameLauncher {
         Ui.show(Ui.dialog(from).setTitle("The TV is copying your phone")
                 .setMessage("You're casting with screen mirroring (Smart View asked “app or whole screen”), so there's no separate TV screen.\n\n"
                         + "• Play here: " + title + " opens on the phone and the TV copies it. Works, but you can't use other apps meanwhile and the picture has black bars.\n"
-                        + "• Wireless DeX: the TV gets its own full screen and TV Play works like with the cable, phone free. Stop Smart View, swipe down twice, tap the DeX tile, pick the TV.")
+                        + "• Wireless DeX: the TV gets its own full screen and TV Play works like with the cable, phone free. Stop Smart View, swipe down twice, tap Wireless DeX, pick the TV and tap Start now.")
                 .setPositiveButton("Play here", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         try { from.startActivity(launch); } catch (RuntimeException e) { Ui.toast(from, "Couldn't start " + title + "."); }
@@ -372,7 +372,7 @@ final class GameLauncher {
         if (tv == null) {
             try {
                 from.startActivity(launch);
-                Ui.toast(from, "No separate TV screen found, so it opened on the phone. For a full-screen TV picture, switch DeX to Extend.");
+                Ui.toast(from, "No separate TV screen found, so it opened on the phone. For a full-screen TV picture, use DeX instead of Screen mirroring.");
             } catch (RuntimeException e) {
                 Ui.toast(from, "Couldn't start " + title + ".");
             }

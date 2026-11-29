@@ -21,8 +21,10 @@ final class PrivacyTools {
             + "(cookies and logins, site storage, cache).\n"
             + "• The last Chromecast TV you used (its name and local address).\n\n"
             + "What it doesn't do: no accounts, analytics, ads or trackers. Nothing is sent to the developer. "
-            + "Settings are left out of cloud backups.\n\n"
-            + "Network: pages you open, videos you cast to your own TV, and ad-blocking list updates from GitHub every few days.\n\n"
+            + "Settings are left out of cloud backups (a phone-to-phone transfer you start yourself can copy them).\n\n"
+            + "Network: TV Play never goes online on its own. It only connects when you use a feature: pages you open "
+            + "(with the system's Google Safe Browsing checks), looking for Chromecast TVs on your Wi-Fi and sending videos to "
+            + "the one you pick, and the ad-blocking lists from GitHub when you tap “Update block list”.\n\n"
             + "Controller Guard (optional accessibility service) only sees game-controller buttons during a TV session "
             + "and which app is in front. It never reads your screen's text or what you type, and keeps nothing.";
 

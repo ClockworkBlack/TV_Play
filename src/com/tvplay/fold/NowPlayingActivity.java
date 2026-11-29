@@ -181,8 +181,8 @@ public class NowPlayingActivity extends Activity {
             // The phone refused to put it on the TV, so it opened here; a black screen would only be in the way.
             Prefs.endSession(this);
             Ui.toast(this, Displays.mirroring(this)
-                    ? "The TV only mirrors the phone, so it opened here. For a separate TV screen use the DeX tile (Wireless DeX), not Smart View."
-                    : "Android wouldn't open it on the TV, so it opened on the phone. Check that DeX is set to Extend.");
+                    ? "The TV only mirrors the phone, so it opened here. For a separate TV screen use Wireless DeX in Quick settings, not Smart View."
+                    : "Android wouldn't open it on the TV, so it opened on the phone. Check that DeX is on (not Screen mirroring).");
             finish();
         } else if (r == GameLauncher.FAILED) {
             Prefs.endSession(this);

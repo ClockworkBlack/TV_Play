@@ -156,4 +156,27 @@ public class SecurityTest {
         }
         FakeArmsx2Provider.hostile = false;
     }
+
+    /** Ad-blocking lists only update when you tap "Update block list": nothing goes online in the background. */
+    @Test public void blocklists_neverUpdateOnTheirOwn() throws Exception {
+        assertEquals("never updated yet", 0L, AdBlock.lastUpdate(app));
+        AdBlock.init(app);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class,
+                new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://example.com")).setup();
+        Prefs.setBackground(app, true);
+        TvPlayService s = Robolectric.setupService(TvPlayService.class);
+        for (int i = 0; i < 40 && !AdBlock.ready(); i++) { Thread.sleep(50); ShadowLooper.idleMainLooper(); }
+        ShadowLooper.idleMainLooper(30, java.util.concurrent.TimeUnit.MINUTES); // let the service's timers run for a while
+        assertFalse("no download started on its own", AdBlock.isUpdating());
+        assertEquals(0L, AdBlock.lastUpdate(app));
+
+        // The browser remote says how it works.
+        ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
+        ShadowLooper.idleMainLooper(2, java.util.concurrent.TimeUnit.SECONDS);
+        assertNotNull(PictureTest.findText(c.get().getWindow().getDecorView(), "Update block list"));
+        assertFalse(AdBlock.isUpdating());
+        c.pause().stop().destroy();
+        s.onDestroy();
+        bc.pause().stop().destroy();
+    }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Updates the ad / pop-up blocklists bundled into the APK (assets/), unmodified, from their projects.
-# The app also refreshes them itself every few days (see AdBlock.java), from the same URLs.
+# In the app, lists only update when the user taps "Update block list" (same URLs); never automatically.
 #
 #   adhosts.txt     StevenBlack/hosts (unified hosts)   https://github.com/StevenBlack/hosts    MIT (+ its sources' terms)
 #   popuphosts.txt  HaGeZi DNS blocklists (pop-up ads)   https://github.com/hagezi/dns-blocklists GPL-3.0

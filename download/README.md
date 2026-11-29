@@ -1,14 +1,14 @@
 # Download TV Play
 
-**[TV-Play-4.0.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.0.apk)** (version 4.0, Android 11 or newer)
+**[TV-Play-4.1.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.1.apk)** (version 4.1, Android 11 or newer)
 
 On the phone: tap the link, open the downloaded file, allow installing from this source if asked, then Install.
 It installs over earlier TV Play versions signed with the same key.
 
 Check the file:
 
-- APK SHA-256: `02aee46c8e0faf15cc61578c222c3e2f01d5e116d22d6a4cc2c1e82346f6c6de`
+- APK SHA-256: `3f261d8ec3985931bc47780b79d8ebce7871a19c2e45e2f80c905320b052acc3`
 - Signing certificate SHA-256: `7293d864465371f0b69b4d9f8caf918e84b2e67ff255b843d9e322cf7126b2bd`
-  (`apksigner verify --print-certs TV-Play-4.0.apk`)
+  (`apksigner verify --print-certs TV-Play-4.1.apk`)
 
 Built from the code on `main` at this version. To build it yourself, see the main README.

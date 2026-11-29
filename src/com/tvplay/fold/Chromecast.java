@@ -426,6 +426,11 @@ final class Chromecast {
         private volatile boolean loadSent;
         /** The video whose playing / failing was already recorded in TvHistory (once each). */
         private volatile String playedUrl, failedUrl;
+        /** The video already reported as refused (once), and the one re-sent without a format hint. */
+        private volatile String failReported, noHintUrl;
+        /** The requestId of the newest LOAD sent. */
+        private volatile int lastLoadId = -1;
+        private volatile long retriedAt = -100000;
         /** The web page this video came from (page casts), so you can go back to it. Never sent to the TV. */
         volatile String pageUrl;
 
@@ -616,10 +621,30 @@ final class Chromecast {
             if ("RECEIVER_STATUS".equals(t)) onReceiver(j.optJSONObject("status"));
             else if ("MEDIA_STATUS".equals(t)) onMedia(j.optJSONArray("status"));
             else if ("LOAD_FAILED".equals(t) || "LOAD_CANCELLED".equals(t) || "INVALID_REQUEST".equals(t)) {
-                TvLog.w("cast", "the TV answered " + t + " code=" + j.optString("detailedErrorCode", "-") + " reason=" + j.optString("reason", "-")
-                        + " for " + TvLog.url(url) + " (told format " + StreamProbe.segmentFormat(url) + ")");
+                String reason = j.optString("reason", "-");
+                int rid = j.optInt("requestId", -1);
+                String hint = noHintUrl != null && noHintUrl.equals(url) ? "none" : String.valueOf(StreamProbe.segmentFormat(url));
+                TvLog.w("cast", "the TV answered " + t + " code=" + j.optString("detailedErrorCode", "-") + " reason=" + reason
+                        + " for " + TvLog.url(url) + " (told format " + hint + ")");
+                switch (answerKind(t, reason, rid, lastLoadId)) {
+                    case ANSWER_STALE_SESSION:
+                        // A status request carried the previous video's player id (the TV gave the new video a new
+                        // one). Not a failure: forget the old id and ask again.
+                        mediaSessionId = -1;
+                        if (transportId != null) send(transportId, NS_MEDIA, "{\"type\":\"GET_STATUS\",\"requestId\":" + nextId() + "}");
+                        return;
+                    case ANSWER_REPLACED:
+                        TvLog.i("cast", "(an older request was replaced by a newer video; not a failure)");
+                        return;
+                    case ANSWER_OTHER:
+                        TvLog.i("cast", "(about a control request, not the video; not a failure)");
+                        return;
+                    default:
+                        break;
+                }
+                if (!youtube() && "LOAD_FAILED".equals(t) && retryWithoutHint()) return;
                 if (!youtube() && "LOAD_FAILED".equals(t) && !url.equals(failedUrl)) { failedUrl = url; TvHistory.failed(c, url, "LOAD_FAILED"); }
-                fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
+                failPlay();
             } else if ("LAUNCH_ERROR".equals(t)) {
                 fail("The TV wouldn't start its video player. Make sure Chromecast is on in the TV's settings.");
             }
@@ -684,7 +709,12 @@ final class Chromecast {
             if (s == null) return;
             double predicted = state.position();
             boolean wasKnown = mediaSessionId >= 0 && ("PLAYING".equals(state.playerState) || "PAUSED".equals(state.playerState));
-            mediaSessionId = s.optInt("mediaSessionId", mediaSessionId);
+            JSONObject m0 = s.optJSONObject("media");
+            String c0 = m0 == null || youtube() ? null : m0.optString("contentId", null);
+            // Keep the new video's player id, not the previous video's (its status can still arrive after a switch).
+            boolean stale = c0 != null && !c0.isEmpty() && url != null && !c0.equals(url);
+            if (stale && own()) return; // the previous video's last words, just after we switched: ignore
+            if (!stale) mediaSessionId = s.optInt("mediaSessionId", mediaSessionId);
             String ps = s.optString("playerState", state.playerState);
             state.connecting = false;
             state.playerState = ps;
@@ -722,18 +752,25 @@ final class Chromecast {
                 }
             }
             if ("PLAYING".equals(ps) && own()) wanted = "PLAYING";
-            if ("PLAYING".equals(ps) && !youtube() && url != null && !url.equals(playedUrl)) {
+            // Right after a switch the TV may still report the previous video: that says nothing about the new one.
+            String about = media == null || youtube() ? null : media.optString("contentId", null);
+            boolean previous = about != null && !about.isEmpty() && url != null && !about.equals(url);
+            if ("PLAYING".equals(ps) && !youtube() && !previous && url != null && !url.equals(playedUrl)) {
                 playedUrl = url;
                 TvLog.i("cast", device.name + " is playing " + TvLog.url(url));
                 TvHistory.played(c, url);
             }
             if ("IDLE".equals(ps)) {
                 String why = s.optString("idleReason");
-                if ("ERROR".equals(why)) {
+                if ("ERROR".equals(why) && !previous) {
                     TvLog.w("cast", "the TV's player stopped with an error (idleReason=ERROR) on " + TvLog.url(url));
                     if (!youtube() && !url.equals(failedUrl)) { failedUrl = url; TvHistory.failed(c, url, "player error"); }
                 }
-                if ("ERROR".equals(why)) fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
+                if ("ERROR".equals(why) && previous) {
+                    TvLog.i("cast", "(the previous video stopped with an error; the new one is unaffected)");
+                } else if ("ERROR".equals(why) && android.os.SystemClock.elapsedRealtime() - retriedAt < 3000) {
+                    TvLog.i("cast", "(that error is the first try's; waiting for the second)");
+                } else if ("ERROR".equals(why)) failPlay();
                 else if ("FINISHED".equals(why)) state.ended = true;
                 else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && youtube()) {
                     // YouTube switches videos (queue) this way; nothing to restore here.
@@ -845,6 +882,28 @@ final class Chromecast {
             main.post(new Runnable() { @Override public void run() { close(false); } });
         }
 
+        /** Once per video: the TV's player refused it (both a LOAD_FAILED and an idle ERROR can say so). */
+        private void failPlay() {
+            if (url != null && url.equals(failReported)) return;
+            failReported = url;
+            fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
+        }
+
+        /**
+         * The first refusal of an HLS stream whose piece format couldn't be read: one more try without naming a
+         * format, so the TV's player works it out itself. True if that try was sent.
+         */
+        private boolean retryWithoutHint() {
+            if (url == null || type == null || !type.contains("mpegurl")) return false;
+            if (StreamProbe.segmentFormat(url) != null || url.equals(noHintUrl) || transportId == null) return false;
+            noHintUrl = url;
+            retriedAt = android.os.SystemClock.elapsedRealtime();
+            TvLog.i("cast", "trying once more without naming the pieces' format (they didn't look like TS or fMP4)");
+            ownCommand(10000);
+            sendLoad(url, type, resumeAt);
+            return true;
+        }
+
         private void fail(final String why) {
             TvLog.w("cast", device.name + ": " + why);
             state.error = why;
@@ -880,9 +939,13 @@ final class Chromecast {
                                 try { Thread.sleep(50); } catch (InterruptedException e) { break; }
                             }
                         }
+                        boolean hint = !u.equals(noHintUrl);
                         String f = StreamProbe.segmentFormat(u);
-                        if (f != null) TvLog.i("cast", "telling the TV the pieces are " + f);
-                        writeNow(dest, NS_MEDIA, loadJson(u, t, NEUTRAL_TITLE, nextId(), at));
+                        if (f != null && hint) TvLog.i("cast", "telling the TV the pieces are " + f);
+                        int id = nextId();
+                        lastLoadId = id;
+                        mediaSessionId = -1; // the new video gets a new player id; the old one is refused from now on
+                        writeNow(dest, NS_MEDIA, loadJson(u, t, NEUTRAL_TITLE, id, at, hint));
                     }
                 });
             } catch (java.util.concurrent.RejectedExecutionException ignored) {
@@ -946,11 +1009,30 @@ final class Chromecast {
     static String loadJson(String url, String type, String title, int requestId) { return loadJson(url, type, title, requestId, 0); }
 
     static String loadJson(String url, String type, String title, int requestId, double startAt) {
+        return loadJson(url, type, title, requestId, startAt, true);
+    }
+
+    static final int ANSWER_FAILED = 0, ANSWER_STALE_SESSION = 1, ANSWER_REPLACED = 2, ANSWER_OTHER = 3;
+
+    /**
+     * What a LOAD_FAILED / LOAD_CANCELLED / INVALID_REQUEST from the TV means for the video now playing: a real
+     * refusal, an old player id (status asked for the previous video: not a failure), or an older request that a
+     * newer video replaced (not a failure).
+     */
+    static int answerKind(String type, String reason, int requestId, int lastLoadId) {
+        if ("INVALID_REQUEST".equals(type) && "INVALID_MEDIA_SESSION_ID".equals(reason)) return ANSWER_STALE_SESSION;
+        if ("LOAD_CANCELLED".equals(type)) return ANSWER_REPLACED;
+        if (requestId > 0 && lastLoadId > 0 && requestId < lastLoadId) return ANSWER_REPLACED;
+        if ("INVALID_REQUEST".equals(type) && requestId > 0 && requestId != lastLoadId) return ANSWER_OTHER;
+        return ANSWER_FAILED;
+    }
+
+    static String loadJson(String url, String type, String title, int requestId, double startAt, boolean formatHint) {
         try {
             JSONObject md = new JSONObject().put("metadataType", 0).put("title", title == null || title.isEmpty() ? "TV Play" : title);
             JSONObject media = new JSONObject().put("contentId", url).put("contentUrl", url)
                     .put("streamType", "BUFFERED").put("contentType", type).put("metadata", md);
-            if (type != null && type.contains("mpegurl")) {
+            if (formatHint && type != null && type.contains("mpegurl")) {
                 // The TV's player assumes TS pieces; fMP4 (CMAF) and packed-audio streams must be named or they fail.
                 String f = StreamProbe.segmentFormat(url);
                 if ("fmp4".equals(f)) media.put("hlsSegmentFormat", "fmp4").put("hlsVideoSegmentFormat", "fmp4");

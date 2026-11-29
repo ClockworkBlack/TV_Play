@@ -247,14 +247,68 @@ public class QualityTest {
         ChromecastTest.waitFor(() -> TvHistory.of(app, "https://good.example/other.m3u8")[0] == 1);
         // Another stream from a server the TV refuses.
         s.switchTo("https://bad.example/live/index.m3u8", CastMedia.HLS);
-        tv.next("LOAD");
-        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":3}");
+        int id = tv.next("LOAD").getInt("requestId");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + "}");
+        // Its pieces' format was unknown: one more try without naming it; refused again.
+        id = tv.next("LOAD").getInt("requestId");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + "}");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":4,\"playerState\":\"IDLE\",\"idleReason\":\"ERROR\"}]}");
         ChromecastTest.waitFor(() -> TvHistory.of(app, "https://bad.example/x.m3u8")[1] == 1);
         assertEquals("counted once, though the TV reports it twice", 1, TvHistory.of(app, "https://bad.example/x.m3u8")[1]);
         assertTrue(TvLog.text(), TvLog.text().contains("tvhistory: bad.example: refused"));
         // Clear data → Chromecast forgets it.
         PrivacyTools.forgetChromecast(app);
         assertEquals(0, TvHistory.of(app, "https://good.example/x")[0]);
+    }
+
+    @Test public void tvHistory_countsForTheSameSitesOtherEdgeServers() {
+        TvHistory.failed(app, "https://prod-e2.edgecdn.example/hmk/a/index.m3u8", "LOAD_FAILED");
+        TvHistory.failed(app, "https://prod-e3.edgecdn.example/hmk/b/index.m3u8", "LOAD_FAILED");
+        int[] h = TvHistory.of(app, "https://prod-e5.edgecdn.example/hmk/c/index.m3u8");
+        assertEquals("never played", 0, h[0]);
+        assertEquals("refused twice by the site's servers", 2, h[1]);
+        assertEquals("from the family", 1, h[2]);
+        assertTrue(TvHistory.refusedOnly(app, "https://prod-e9.edgecdn.example/x.m3u8", 2));
+        // A host's own record wins over its family's.
+        TvHistory.played(app, "https://prod-e5.edgecdn.example/hmk/c/index.m3u8");
+        assertArrayEquals(new int[]{1, 0, 0}, TvHistory.of(app, "https://prod-e5.edgecdn.example/other.m3u8"));
+        // Shared names (dynamic DNS) aren't one family.
+        assertNull(TvHistory.group("someone.sytes.net"));
+        assertNull(TvHistory.group("example.com"));
+        assertEquals("~edgecdn.example", TvHistory.group("prod-e2.edgecdn.example"));
+        // The tester ranks a server the TV keeps refusing below the ones that play.
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true; r.tvOk = true; r.tvFailed = 2; r.tvFamily = true;
+        assertTrue(r.tvLine(), r.tvLine().contains("refused this server 2×"));
+        StreamProbe.Result good = new StreamProbe.Result();
+        good.ok = true; good.tvOk = true;
+        assertTrue(good.score() > r.score() + 800);
+    }
+
+    @Test public void pieces_describedForTheLog_evenWhenDisguised() {
+        byte[] ts = new byte[600];
+        for (int i = 0; i < 3; i++) ts[i * 188] = 0x47;
+        assertEquals("TS", StreamProbe.describePiece(ts, "video/mp2t"));
+        byte[] png = new byte[700];
+        png[0] = (byte) 0x89; png[1] = 'P'; png[2] = 'N'; png[3] = 'G';
+        for (int i = 0; i < 3; i++) png[70 + i * 188] = 0x47;
+        assertEquals(70, StreamProbe.tsStart(png));
+        assertEquals("TS after 70 bytes (disguised as PNG), served as image/png", StreamProbe.describePiece(png, "image/png"));
+        assertTrue(StreamProbe.describePiece(new byte[]{1, 2, 3, 4, 5}, null).startsWith("unknown: starts 01 02 03 04 05"));
+        assertEquals("Let's Encrypt", StreamProbe.dnPart("CN=R11,O=Let's Encrypt,C=US"));
+        assertEquals("Root CA", StreamProbe.dnPart("CN=Root CA"));
+    }
+
+    @Test public void contentChecks_sendTheBrowsersIdentity() {
+        Map<String, String> h = new java.util.HashMap<>();
+        h.put("Referer", "https://player.example/embed/1");
+        Map<String, String> x = StreamSniff.browserExtras("https://cdn.example/m/token", h, "Mozilla/5.0 (Linux; Android 16) Chrome");
+        assertEquals("Mozilla/5.0 (Linux; Android 16) Chrome", x.get("User-Agent"));
+        assertEquals("https://player.example", x.get("Origin"));
+        // Same host: no Origin (a browser wouldn't send one); a listed User-Agent is kept.
+        h.put("User-Agent", "Page UA");
+        x = StreamSniff.browserExtras("https://player.example/m/token", h, "Mozilla/5.0");
+        assertTrue(x.toString(), x.isEmpty());
     }
 
     // ------------------------------------------------------------------ hidden addresses, silence

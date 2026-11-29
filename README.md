@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.0.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.0.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.1.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.1.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -93,6 +93,11 @@ It fixes the everyday annoyances of phone-to-TV gaming:
 - **Silent while testing:** the hidden page never loads audio or video: pieces are refused by their address and, when
   the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`).
 - **The TV is told the stream's real format** (TS, fMP4 or packed audio); fMP4 streams used to be refused at once.
+  If the format can't be read and the TV refuses, it's asked once more without a format, to work it out itself.
+- **Channel changes don't misfire:** after a switch the TV may still answer about the previous video (its old player
+  id, a cancelled older request, its last error); none of that counts as the new channel failing any more.
+- **Your TV's refusals count per site:** a server the TV refused twice and never played (or the same site's other
+  edge servers) ranks below every server that plays, and a channel change tries another server first.
 - **Server tests run in the background:** start one (a channel tile's ⚡, the 🛰 list, or hold 🛰 on a page) and carry
   on: other apps, other menus, the page itself. TV Play's notification shows the progress and the result (tap it for
   the list; "Stop test" ends it), and so does a yellow line above the channels.
@@ -146,7 +151,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-112 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+117 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

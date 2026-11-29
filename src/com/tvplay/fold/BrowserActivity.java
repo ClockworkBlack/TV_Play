@@ -1430,10 +1430,17 @@ public class BrowserActivity extends Activity {
                 final long gen = ++directGen;
                 new Thread(new Runnable() {
                     @Override public void run() {
-                        final String refused = StreamProbe.tvRefuses(f.url);
+                        final String blocked = StreamProbe.tvRefuses(f.url);
+                        final int[] hist = TvHistory.of(BrowserActivity.this, f.url);
                         h.post(new Runnable() {
                             @Override public void run() {
                                 if (gen != directGen || isFinishing()) return;
+                                String refused = blocked;
+                                if (refused == null && hist[0] == 0 && hist[1] >= 2 && untried(servers, tried, srv) != null) {
+                                    // Your TV refused this server (or the same site's other servers) every time: don't
+                                    // make it fail again; try another server first.
+                                    refused = "your TV refused " + (hist[2] == 1 ? "this site's servers " : "it ") + hist[1] + "× before";
+                                }
                                 if (refused == null) { sendToTv(f, url, tv, ch, srv, tried, servers); return; }
                                 // This server won't let the TV in: try the next one by itself.
                                 tried.add(srv == null ? "(page default)" : srv);
@@ -1461,6 +1468,13 @@ public class BrowserActivity extends Activity {
     }
 
     private long directGen;
+
+    /** The first server not yet tried (other than [current]), or null. */
+    static String untried(List<Servers.Server> servers, java.util.Set<String> tried, String current) {
+        if (servers == null) return null;
+        for (Servers.Server s : servers) if (!tried.contains(s.label) && !s.label.equals(current)) return s.label;
+        return null;
+    }
 
     /** Sends the found video to the TV (switching the cast that's on, if it's on that TV). */
     private void sendToTv(final CastMedia.Found f, final String url, final Chromecast.Device tv, final String[] ch, final String srv,

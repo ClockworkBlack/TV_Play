@@ -54,8 +54,14 @@ final class StreamSniff {
      * Fetches the first few KB of [url] the way the page asked for it (its headers and cookies) and says what it is:
      * HLS, DASH, MEDIA (audio or video), OTHER; null if it couldn't be fetched.
      */
-    static String kind(String url, Map<String, String> headers) {
-        if (!StreamProbe.secure(url)) return null;
+    static String kind(String url, Map<String, String> headers) { return kind(url, headers, null, null); }
+
+    /**
+     * Same, sending the browser's [userAgent] when the page's request didn't list one (the WebView doesn't hand it
+     * over), and an Origin for requests to another site (as the browser would). [why], if given, gets what went wrong.
+     */
+    static String kind(String url, Map<String, String> headers, String userAgent, String[] why) {
+        if (!StreamProbe.secure(url)) { if (why != null) why[0] = "not https"; return null; }
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -65,12 +71,14 @@ final class StreamSniff {
             if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
                 if (!e.getKey().equalsIgnoreCase("Range")) c.setRequestProperty(e.getKey(), e.getValue());
             }
+            Map<String, String> extra = browserExtras(url, headers, userAgent);
+            for (Map.Entry<String, String> e : extra.entrySet()) c.setRequestProperty(e.getKey(), e.getValue());
             try {
                 String cookie = CookieManager.getInstance().getCookie(url);
                 if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
             } catch (RuntimeException ignored) {}
             int code = c.getResponseCode();
-            if (code / 100 != 2) return null;
+            if (code / 100 != 2) { if (why != null) why[0] = "HTTP " + code; return null; }
             String type = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
             byte[] head = new byte[HEAD_BYTES];
             int got = 0;
@@ -79,8 +87,11 @@ final class StreamSniff {
                 while (got < head.length && (n = in.read(head, got, head.length - got)) > 0) got += n;
             }
             byte[] b = java.util.Arrays.copyOf(head, got);
-            return kindOf(b, type);
+            String k = kindOf(b, type);
+            if (why != null && OTHER.equals(k)) why[0] = (type.isEmpty() ? "no type" : type) + ", starts " + hex(b, 8);
+            return k;
         } catch (IOException | RuntimeException e) {
+            if (why != null) why[0] = StreamProbe.why(e);
             return null;
         } finally {
             if (c != null) c.disconnect();
@@ -98,6 +109,33 @@ final class StreamSniff {
         if (t.contains("mpegurl")) return HLS;
         if (t.contains("dash+xml")) return DASH;
         return OTHER;
+    }
+
+    /** Headers a browser sends that the WebView doesn't report: User-Agent; Origin when the request goes to another site. */
+    static Map<String, String> browserExtras(String url, Map<String, String> headers, String userAgent) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        boolean hasUa = false, hasOrigin = false;
+        String referer = null;
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey().equalsIgnoreCase("User-Agent")) hasUa = true;
+            if (e.getKey().equalsIgnoreCase("Origin")) hasOrigin = true;
+            if (e.getKey().equalsIgnoreCase("Referer")) referer = e.getValue();
+        }
+        if (!hasUa && userAgent != null && !userAgent.isEmpty()) out.put("User-Agent", userAgent);
+        if (!hasOrigin && referer != null) {
+            Uri r = Uri.parse(referer), u = Uri.parse(url);
+            if (r.getScheme() != null && r.getHost() != null && u.getHost() != null && !r.getHost().equalsIgnoreCase(u.getHost())) {
+                out.put("Origin", r.getScheme() + "://" + r.getHost() + (r.getPort() > 0 ? ":" + r.getPort() : ""));
+            }
+        }
+        return out;
+    }
+
+    /** The first [n] bytes as hex ("89 50 4e 47"), for the log. */
+    static String hex(byte[] b, int n) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < Math.min(n, b == null ? 0 : b.length); i++) s.append(i == 0 ? "" : " ").append(String.format(Locale.US, "%02x", b[i] & 0xFF));
+        return s.length() == 0 ? "(empty)" : s.toString();
     }
 
     /** "hls" → the cast type for it. */

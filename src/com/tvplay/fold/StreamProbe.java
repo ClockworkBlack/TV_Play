@@ -91,6 +91,12 @@ final class StreamProbe {
         int looks = 1;
         /** What happened on this TV before with this stream's server: played / refused, how often. */
         int tvPlayed, tvFailed;
+        /** The TV history above is the server family's (other edge servers of the same site), not this host's. */
+        boolean tvFamily;
+        /** What the first video piece really is ("TS", "TS after 8 bytes (disguised as PNG)", "unknown: starts …"). */
+        String pieces;
+        /** Who signed the stream server's certificate (older TVs don't trust every authority). */
+        String issuer;
         // For a second look.
         String mediaUrl;
         Map<String, String> headers;
@@ -189,7 +195,8 @@ final class StreamProbe {
             s += consistency();
             s -= Math.min(startMs, 10000) / 1000.0 * 5;
             s += Math.min(tvPlayed, 3) * 60;
-            if (tvFailed > tvPlayed) s -= 500; else s -= tvFailed * 40;
+            if (tvPlayed == 0 && tvFailed >= 2) s -= 900;      // your TV keeps refusing it: below everything that played
+            else if (tvFailed > tvPlayed) s -= 500; else s -= tvFailed * 40;
             return s;
         }
 
@@ -205,6 +212,7 @@ final class StreamProbe {
             if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
             if (drm()) return "⚠ protected (" + encryption + "): won't play on the TV";
             if (corsChecked && !corsOk) return "📺? may not play on the TV (its player isn't allowed: CORS " + cors + ")";
+            if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)";
             return "📺 plays on the TV";
         }
 
@@ -239,7 +247,7 @@ final class StreamProbe {
 
         String history() {
             return (tvPlayed > 0 ? "played " + tvPlayed + "×" : "") + (tvPlayed > 0 && tvFailed > 0 ? ", " : "")
-                    + (tvFailed > 0 ? "refused " + tvFailed + "×" : "");
+                    + (tvFailed > 0 ? "refused " + tvFailed + "×" : "") + (tvFamily ? " (same site's servers)" : "");
         }
 
         /** Everything measured, for the log. */
@@ -250,7 +258,9 @@ final class StreamProbe {
             b.append(" · ").append(quality());
             if (codecs != null) b.append(" ").append(codecs);
             if (variants > 0) b.append(" · ").append(variants).append(" quality level").append(variants == 1 ? "" : "s");
-            if (format != null) b.append(" · ").append(format);
+            if (pieces != null) b.append(" · pieces ").append(pieces);
+            else if (format != null) b.append(" · ").append(format);
+            if (issuer != null) b.append(" · certificate by ").append(issuer);
             if (encryption != null) b.append(" · ").append(encryption).append(keyError == null ? " key ok" : " key: " + keyError);
             if (live) {
                 b.append(String.format(Locale.US, " · live, %.0f s pieces", targetDuration));
@@ -299,7 +309,7 @@ final class StreamProbe {
         byte[] body;
         long firstByteMs, totalMs, length = -1;
         boolean complete;
-        String finalUrl, acao, contentType;
+        String finalUrl, acao, contentType, issuer;
     }
 
     /**
@@ -342,6 +352,7 @@ final class StreamProbe {
         try {
             if (!secure(url)) throw new IOException("not a secure (https) address");
             Fetched f = fetch(url, headers, MAX_PLAYLIST, false);
+            r.issuer = f.issuer;
             String text = text(f.body);
             if (text.startsWith("#EXTM3U")) {
                 if (tvStyle) r.noteCors(f);
@@ -491,6 +502,7 @@ final class StreamProbe {
             if (sm.bytes == 0) throw new IOException("empty piece");
             sm.mbps = sm.bytes * 8 / 1e6 / Math.max(0.05, sm.ms / 1000.0);
             if (r.format == null) r.format = sniffFormat(f.body);
+            if (r.pieces == null) r.pieces = describePiece(f.body, f.contentType);
             sm.ok = true;
         } catch (IOException | RuntimeException e) {
             sm.error = why(e);
@@ -508,6 +520,57 @@ final class StreamProbe {
         String s = new String(b, StandardCharsets.UTF_8);
         if (s.startsWith("\uFEFF")) s = s.substring(1);
         return s.trim();
+    }
+
+    /** The organization (or name) that signed [c]'s server certificate chain at the top, or null. */
+    static String issuer(HttpURLConnection c) {
+        if (!(c instanceof javax.net.ssl.HttpsURLConnection)) return null;
+        try {
+            java.security.cert.Certificate[] cs = ((javax.net.ssl.HttpsURLConnection) c).getServerCertificates();
+            if (cs == null || cs.length == 0 || !(cs[cs.length - 1] instanceof java.security.cert.X509Certificate)) return null;
+            return dnPart(((java.security.cert.X509Certificate) cs[cs.length - 1]).getIssuerX500Principal().getName());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** "CN=R11,O=Let's Encrypt,C=US" → "Let's Encrypt" (O, else CN). */
+    static String dnPart(String dn) {
+        if (dn == null) return null;
+        String o = null, cn = null;
+        for (String part : dn.split(",(?=[A-Za-z]+=)")) {
+            String p = part.trim();
+            if (p.startsWith("O=")) o = p.substring(2);
+            else if (p.startsWith("CN=")) cn = p.substring(3);
+        }
+        String r = o != null ? o : cn;
+        return r == null ? null : r.replace("\\", "");
+    }
+
+    /** Where a TS stream really starts in [b] (its first 3 packets line up), or -1. */
+    static int tsStart(byte[] b) {
+        if (b == null) return -1;
+        for (int i = 0; i + 376 < b.length && i < 2048; i++) {
+            if ((b[i] & 0xFF) == 0x47 && (b[i + 188] & 0xFF) == 0x47 && (b[i + 376] & 0xFF) == 0x47) return i;
+        }
+        return -1;
+    }
+
+    /** What a video piece really is, for the log: "TS", "fMP4", "TS after 70 bytes (disguised as PNG)", or its first bytes. */
+    static String describePiece(byte[] b, String contentType) {
+        String f = sniffFormat(b);
+        if (f != null) return f.equals("fmp4") ? "fMP4" : f.toUpperCase(Locale.ROOT);
+        String looks = b == null || b.length < 4 ? null
+                : (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' ? "PNG"
+                : (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 ? "JPEG"
+                : b[0] == 'G' && b[1] == 'I' && b[2] == 'F' ? "GIF"
+                : b[0] == 'B' && b[1] == 'M' ? "BMP"
+                : b[0] == '<' ? "a web page"
+                : null;
+        int ts = tsStart(b);
+        String type = contentType == null || contentType.isEmpty() ? "" : ", served as " + contentType;
+        if (ts > 0) return "TS after " + ts + " bytes" + (looks != null ? " (disguised as " + looks + ")" : "") + type;
+        return "unknown" + (looks != null ? " (" + looks + ")" : "") + ": starts " + StreamSniff.hex(b, 8) + type;
     }
 
     /** What the first bytes of a piece say it is: ts, fmp4, aac (packed audio), webm; else null. */
@@ -531,7 +594,7 @@ final class StreamProbe {
     static final class Info {
         /** Why the TV is refused ("server said 403"), or null. */
         String refused;
-        String cors, format;
+        String cors, format, pieces, issuer;
         boolean corsChecked, corsOk, live;
     }
 
@@ -549,6 +612,7 @@ final class StreamProbe {
         Result tmp = new Result();
         try {
             Fetched f = fetch(url, tvHeaders(), MAX_PLAYLIST, false);
+            in.issuer = f.issuer;
             String text = text(f.body);
             if (text.startsWith("#EXTM3U")) {
                 tmp.noteCors(f);
@@ -570,8 +634,11 @@ final class StreamProbe {
                         Fetched seg = fetch(one.get(0).url, tvHeaders(), 4096, true);
                         tmp.noteCors(seg);
                         if (in.format == null) in.format = sniffFormat(seg.body);
+                        in.pieces = describePiece(seg.body, seg.contentType);
+                        if (seg.issuer != null && !seg.issuer.equals(in.issuer)) in.issuer = in.issuer + " / pieces: " + seg.issuer;
                     } catch (IOException e) {
                         String w = why(e);
+                        in.pieces = "couldn't fetch (" + w + ")";
                         if (w.startsWith("server said 4")) in.refused = w + " (video pieces)";
                     }
                 }
@@ -590,6 +657,8 @@ final class StreamProbe {
         INFO.put(url, in);
         TvLog.i("tvcheck", TvLog.url(url) + ": " + (in.refused != null ? "refused (" + in.refused + ")" : "ok")
                 + " · format " + (in.format == null ? "?" : in.format)
+                + (in.pieces == null ? "" : " · pieces " + in.pieces)
+                + (in.issuer == null ? "" : " · certificate by " + in.issuer)
                 + (in.corsChecked ? " · CORS " + in.cors + (in.corsOk ? "" : " (the TV's player may be refused)") : ""));
         return in;
     }
@@ -760,6 +829,7 @@ final class StreamProbe {
             int code = c.getResponseCode();
             if (code / 100 != 2) throw new IOException("HTTP " + code);
             Fetched f = new Fetched();
+            f.issuer = issuer(c);
             f.finalUrl = c.getURL().toString();
             f.acao = c.getHeaderField("Access-Control-Allow-Origin");
             f.contentType = c.getContentType();

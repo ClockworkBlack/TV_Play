@@ -184,9 +184,11 @@ public class FinderTest {
         f.sawMedia(new CastMedia.Found("https://cdn.example/a.m3u8", CastMedia.HLS));
         ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
         ServerTest.until(() -> tv.got.stream().anyMatch(j -> "LOAD".equals(j.optString("type"))));
-        tv.next("LOAD");
-        // The TV says it can't play it (as in the log).
-        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":9,\"detailedErrorCode\":104}");
+        int id = tv.next("LOAD").getInt("requestId");
+        // The TV says it can't play it (as in the log), also when asked again without a format hint.
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + ",\"detailedErrorCode\":104}");
+        id = tv.next("LOAD").getInt("requestId");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + ",\"detailedErrorCode\":104}");
         ServerTest.until(() -> f.busy());
         assertTrue(TvLog.text(), TvLog.text().contains("the TV answered LOAD_FAILED code=104"));
         assertTrue(TvLog.text().contains("the TV couldn't play the default server"));

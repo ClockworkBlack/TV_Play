@@ -74,6 +74,28 @@ final class StreamFinder implements Servers.Page {
     StreamFinder(android.content.Context a, FrameLayout box) {
         this.a = a;
         this.box = box;
+        watchServiceWorkers();
+    }
+
+    private static volatile boolean swWatched;
+
+    /**
+     * Requests a page's service worker makes never reach shouldInterceptRequest; this notes the video-like ones for
+     * the server tester's log (so "no video started" can say a worker fetched the stream). Changes nothing.
+     */
+    static void watchServiceWorkers() {
+        if (swWatched) return;
+        swWatched = true;
+        try {
+            android.webkit.ServiceWorkerController.getInstance().setServiceWorkerClient(new android.webkit.ServiceWorkerClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
+                    Uri u = r.getUrl();
+                    if (CastMedia.classify(u) != null || Servers.videoish(u)) Servers.noteCheck(u, "fetched by the page's service worker");
+                    return null;
+                }
+            });
+        } catch (RuntimeException ignored) {
+        }
     }
 
     boolean busy() { return mode != 0; }
@@ -224,6 +246,7 @@ final class StreamFinder implements Servers.Page {
         WebSettings ws = w.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        userAgent = ws.getUserAgentString();
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
@@ -252,7 +275,10 @@ final class StreamFinder implements Servers.Page {
                 // Background thread.
                 Uri u = r.getUrl();
                 String host = u.getHost();
-                if (host != null && !r.isForMainFrame() && AdBlock.isAdHost(host) && !AdBlock.site(host).equals(targetSite)) return empty();
+                if (host != null && !r.isForMainFrame() && AdBlock.isAdHost(host) && !AdBlock.site(host).equals(targetSite)) {
+                    if (Servers.videoish(u) || CastMedia.classify(u) != null) Servers.noteCheck(u, "blocked as an ad site");
+                    return empty();
+                }
                 Servers.noteRequest(r);
                 final CastMedia.Found f = CastMedia.classify(u);
                 if (f != null && (host == null || !AdBlock.isAdHost(host))) {
@@ -268,8 +294,16 @@ final class StreamFinder implements Servers.Page {
                 if (isSegment(u)) return gone();
                 // Addresses that don't say what they are: look at the content. A playlist is the stream (some sites
                 // hide it behind ".../m/<token>"); audio or video is refused, so nothing can play out loud here.
-                if (StreamSniff.candidate(r) && sniffs.incrementAndGet() <= MAX_SNIFFS) {
-                    String kind = StreamSniff.kind(u.toString(), r.getRequestHeaders());
+                long sw = Servers.switchedAt;
+                if (sw != sniffBudgetAt) { sniffBudgetAt = sw; sniffs.set(0); } // a new server: a new budget
+                int n = StreamSniff.candidate(r) ? sniffs.incrementAndGet() : 0;
+                if (n == MAX_SNIFFS + 1) TvLog.i("finder", "content checks used up (" + MAX_SNIFFS + ") for this server; later unnamed requests aren't looked at");
+                if (n > 0 && n <= MAX_SNIFFS) {
+                    String[] why = new String[1];
+                    String kind = StreamSniff.kind(u.toString(), r.getRequestHeaders(), userAgent, why);
+                    if (kind == null || StreamSniff.OTHER.equals(kind) && Servers.videoish(u)) {
+                        Servers.noteCheck(u, kind == null ? "couldn't fetch (" + why[0] + ")" : "not video (" + why[0] + ")");
+                    }
                     if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
                         TvLog.i("finder", "a playlist without a playlist address: " + TvLog.url(u.toString()));
                         found(new CastMedia.Found(u.toString(), StreamSniff.castType(kind)), r, g);
@@ -301,6 +335,9 @@ final class StreamFinder implements Servers.Page {
 
     /** Checked by content per page load at most (hidden page only). */
     static final int MAX_SNIFFS = 80;
+    private volatile long sniffBudgetAt;
+    /** The hidden browser's own User-Agent, sent with content checks (the WebView doesn't report it per request). */
+    private volatile String userAgent;
     final java.util.concurrent.atomic.AtomicInteger sniffs = new java.util.concurrent.atomic.AtomicInteger();
     /** Audio/video requests refused by content (they'd have made sound). */
     final java.util.concurrent.atomic.AtomicInteger silenced = new java.util.concurrent.atomic.AtomicInteger();

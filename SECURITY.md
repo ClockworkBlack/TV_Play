@@ -55,6 +55,19 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.1
+
+- **TV history** now also counts per server family (the host minus its first part, e.g. `prod-e3.example.st` →
+  `example.st`; not for shared names like dynamic-DNS or big CDN domains), so a refusal on one edge server counts for
+  the next one the same site hands out. At most 80 entries; still cleared by "Clear data → Chromecast".
+- **Content checks** on the hidden page now send the hidden browser's own User-Agent, and an Origin (taken from the
+  page's Referer) when the address is on another site, as the browser itself would. Each server switch gets its own
+  budget of 80 checks. Outcomes (e.g. "HTTP 403") go to the app-private log, without query strings.
+- **Service workers:** TV Play registers a WebView service-worker client that only notes video-like addresses a page's
+  service worker fetches, for the log; it changes and blocks nothing.
+- **Format check before casting** also logs what the first piece really is (format, or its first 8 bytes and content
+  type) and who signed the stream server's certificate (issuer organization only). Nothing else is kept.
+
 ### Changed in 4.0
 
 - **Measuring like the TV:** TV-style requests now carry the Origin of the Chromecast's media player

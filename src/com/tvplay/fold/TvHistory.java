@@ -11,36 +11,68 @@ import java.util.Iterator;
 import java.util.Locale;
 
 /**
- * What really happened on your TV, per stream server (host name only): how often a video from it played, and how
+ * What really happened on your TV, per stream server (host name only) and server family: how often a video from it played, and how
  * often the TV refused it. The server tester counts this in, because nothing predicts the TV better than the TV.
  *
- * Kept on the phone with the other Cast settings (at most 40 servers), cleared by "Clear data → Chromecast".
+ * Kept on the phone with the other Cast settings (at most 80 servers and server families), cleared by "Clear data → Chromecast".
  */
 final class TvHistory {
     private TvHistory() {}
 
     static final String PREF = "tv.hist";
-    static final int MAX = 40;
+    static final int MAX = 80;
 
     static String host(String url) {
         String h = url == null ? null : Uri.parse(url).getHost();
         return h == null ? null : h.toLowerCase(Locale.ROOT);
     }
 
+    /** Shared names where the part before them belongs to unrelated people (dynamic DNS, hosting, big CDNs). */
+    private static final String[] SHARED = {"sytes.net", "ddns.net", "no-ip.org", "no-ip.biz", "hopto.org", "zapto.org",
+            "duckdns.org", "info.pl", "com.pl", "net.pl", "github.io", "pages.dev", "workers.dev", "r2.dev", "netlify.app",
+            "vercel.app", "herokuapp.com", "appspot.com", "web.app", "firebaseapp.com", "cloudfront.net", "akamaized.net",
+            "b-cdn.net", "azureedge.net", "fastly.net", "blogspot.com", "co.uk", "com.au", "com.br", "co.in"};
+
+    /**
+     * The server family a host belongs to: its numbered or edge parts dropped (prod-e3.example.st → example.st), so a
+     * refusal on one edge server counts for the next one the site hands out. Null if the host is its own family.
+     */
+    static String group(String host) {
+        if (host == null) return null;
+        String[] p = host.split("\\.");
+        if (p.length < 3 || host.matches("[0-9.]+")) return null;
+        String rest = host.substring(host.indexOf('.') + 1);
+        for (String sh : SHARED) if (rest.equals(sh)) return null;
+        return "~" + rest;
+    }
+
     static void played(Context c, String url) { bump(c, url, 0, null); }
 
     static void failed(Context c, String url, String why) { bump(c, url, 1, why); }
 
-    /** {played, refused} for [url]'s server. */
+    /**
+     * {played, refused, from} for [url]'s server: its own record if it has one (from 0), else its server family's
+     * (from 1).
+     */
     static int[] of(Context c, String url) {
         String h = host(url);
-        if (c == null || h == null) return new int[]{0, 0};
+        if (c == null || h == null) return new int[]{0, 0, 0};
         try {
-            JSONArray a = load(c).optJSONArray(h);
-            return a == null ? new int[]{0, 0} : new int[]{a.optInt(0), a.optInt(1)};
+            JSONObject o = load(c);
+            JSONArray a = o.optJSONArray(h);
+            if (a != null && (a.optInt(0) > 0 || a.optInt(1) > 0)) return new int[]{a.optInt(0), a.optInt(1), 0};
+            String g = group(h);
+            JSONArray b = g == null ? null : o.optJSONArray(g);
+            return b == null ? new int[]{0, 0, 0} : new int[]{b.optInt(0), b.optInt(1), 1};
         } catch (RuntimeException e) {
-            return new int[]{0, 0};
+            return new int[]{0, 0, 0};
         }
+    }
+
+    /** The TV refused [url]'s server (or its family) at least [times] times and never played it. */
+    static boolean refusedOnly(Context c, String url, int times) {
+        int[] h = of(c, url);
+        return h[0] == 0 && h[1] >= times;
     }
 
     private static synchronized void bump(Context c, String url, int which, String why) {
@@ -48,11 +80,9 @@ final class TvHistory {
         if (c == null || h == null) return;
         try {
             JSONObject o = load(c);
-            JSONArray a = o.optJSONArray(h);
-            if (a == null) a = new JSONArray().put(0).put(0).put(0L);
-            a.put(which, a.optInt(which) + 1);
-            a.put(2, System.currentTimeMillis());
-            o.put(h, a);
+            JSONArray a = add(o, h, which);
+            String g = group(h);
+            if (g != null) add(o, g, which);
             while (o.length() > MAX) {
                 String oldest = null;
                 long t = Long.MAX_VALUE;
@@ -65,10 +95,21 @@ final class TvHistory {
                 o.remove(oldest);
             }
             Prefs.sp(c).edit().putString(PREF, o.toString()).apply();
+            JSONArray ga = g == null ? null : o.optJSONArray(g);
             TvLog.i("tvhistory", h + ": " + (which == 0 ? "played" : "refused" + (why == null ? "" : " (" + why + ")"))
-                    + " · now played " + a.optInt(0) + "×, refused " + a.optInt(1) + "×");
+                    + " · now played " + a.optInt(0) + "×, refused " + a.optInt(1) + "×"
+                    + (ga == null ? "" : " · all of " + g.substring(1) + ": played " + ga.optInt(0) + "×, refused " + ga.optInt(1) + "×"));
         } catch (JSONException ignored) {
         }
+    }
+
+    private static JSONArray add(JSONObject o, String key, int which) throws JSONException {
+        JSONArray a = o.optJSONArray(key);
+        if (a == null) a = new JSONArray().put(0).put(0).put(0L);
+        a.put(which, a.optInt(which) + 1);
+        a.put(2, System.currentTimeMillis());
+        o.put(key, a);
+        return a;
     }
 
     private static JSONObject load(Context c) {

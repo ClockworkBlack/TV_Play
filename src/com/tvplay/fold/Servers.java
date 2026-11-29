@@ -108,7 +108,11 @@ final class Servers {
     }
 
     /** Switches [page] to [s]: opens its link, or clicks its button. */
+    /** When a server was last switched to (uptime ms): each server gets its own content-check budget. */
+    static volatile long switchedAt;
+
     static void select(final Page page, final Server s) {
+        switchedAt = SystemClock.uptimeMillis();
         if (s.href != null && !BrowserActivity.samePage(s.href, page.pageUrl() == null ? "" : page.pageUrl())) {
             TvLog.i("servers", "open " + s.label + " (link) " + TvLog.url(s.href));
             page.open(s.href);
@@ -152,13 +156,21 @@ final class Servers {
         }
     }
 
+    /** A request that was looked at more closely, and what it turned out to be ("HTTP 403", "blocked as an ad"…). */
+    static void noteCheck(android.net.Uri u, String outcome) {
+        synchronized (seen) {
+            seen.addLast(new Object[]{SystemClock.uptimeMillis(), "checked " + TvLog.url(u.toString()) + " → " + outcome});
+            while (seen.size() > 60) seen.removeFirst();
+        }
+    }
+
     /** What pages loaded since [since] (uptime ms), for the log. */
     static String seenSince(long since) {
         StringBuilder b = new StringBuilder();
         java.util.Set<String> once = new java.util.LinkedHashSet<>();
         synchronized (seen) { for (Object[] o : seen) if ((Long) o[0] >= since) once.add((String) o[1]); }
         int n = 0;
-        for (String s : once) { if (n++ == 8) { b.append(" …"); break; } b.append(n == 1 ? "" : "; ").append(s); }
+        for (String s : once) { if (n++ == 12) { b.append(" …"); break; } b.append(n == 1 ? "" : "; ").append(s); }
         return n == 0 ? "nothing video-like loaded" : b.toString();
     }
 
@@ -253,6 +265,7 @@ final class Servers {
                         int[] hist = TvHistory.of(ctx, url);
                         r.tvPlayed = hist[0];
                         r.tvFailed = hist[1];
+                        r.tvFamily = hist[2] == 1;
                         TvLog.i("tester", s.label + ": " + r.details());
                         h.post(new Runnable() {
                             @Override public void run() {

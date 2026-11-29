@@ -193,6 +193,51 @@ public class ChromecastTest {
         assertNull(Chromecast.session());
     }
 
+    @Test public void switchingVideos_oldPlayerIdAndReplacedRequests_areNotFailures() throws Exception {
+        final FakeTv tv = new FakeTv();
+        tv.start();
+        Chromecast.Device d = new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), "Model X");
+        final Chromecast.Session s = Chromecast.cast(app, d, "https://cdn.x/a/index.m3u8", CastMedia.HLS, "CH 1");
+        tv.next("LOAD");
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return "PLAYING".equals(s.state.playerState); } });
+
+        // Channel change on the same TV.
+        s.switchTo("https://cdn.y/b/index.m3u8", CastMedia.HLS);
+        final int loadId = tv.next("LOAD").getInt("requestId");
+        // The TV answers a status request that still carried the previous video's player id...
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"INVALID_REQUEST\",\"requestId\":" + (loadId - 1) + ",\"reason\":\"INVALID_MEDIA_SESSION_ID\"}");
+        // ...and cancels an older load that the newer one replaced; the previous video's last status arrives too.
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_CANCELLED\",\"requestId\":" + (loadId - 1) + "}");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"IDLE\",\"idleReason\":\"ERROR\","
+                + "\"media\":{\"contentId\":\"https://cdn.x/a/index.m3u8\"}}]}");
+        // The phone asks for the new player's status, without the old id.
+        JSONObject st = tv.next("GET_STATUS");
+        assertFalse(st.toString(), st.has("mediaSessionId"));
+        Thread.sleep(200);
+        ShadowLooper.idleMainLooper();
+        assertNull("not a failure: " + s.state.error, s.state.error);
+        assertFalse(s.isClosed());
+        assertEquals("https://cdn.y/b/index.m3u8", s.url);
+
+        // A real refusal of the new video still counts (once; the format was unknown, so one retry without a hint).
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + loadId + "}");
+        JSONObject retry = tv.next("LOAD");
+        assertFalse("retry lets the TV work out the format", retry.getJSONObject("media").has("hlsSegmentFormat"));
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + retry.getInt("requestId") + "}");
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return s.state.error != null; } });
+        assertTrue(s.state.error, s.state.error.contains("couldn't play"));
+    }
+
+    @Test public void answerKinds() {
+        assertEquals(Chromecast.ANSWER_STALE_SESSION, Chromecast.answerKind("INVALID_REQUEST", "INVALID_MEDIA_SESSION_ID", 9, 8));
+        assertEquals(Chromecast.ANSWER_REPLACED, Chromecast.answerKind("LOAD_CANCELLED", "-", 8, 8));
+        assertEquals(Chromecast.ANSWER_REPLACED, Chromecast.answerKind("LOAD_FAILED", "-", 5, 8));
+        assertEquals(Chromecast.ANSWER_OTHER, Chromecast.answerKind("INVALID_REQUEST", "INVALID_COMMAND", 9, 8));
+        assertEquals(Chromecast.ANSWER_FAILED, Chromecast.answerKind("LOAD_FAILED", "-", 8, 8));
+        assertEquals(Chromecast.ANSWER_FAILED, Chromecast.answerKind("LOAD_FAILED", "-", -1, 8));
+        assertEquals(Chromecast.ANSWER_FAILED, Chromecast.answerKind("INVALID_REQUEST", "INVALID_PARAMS", 8, 8));
+    }
+
     @Test public void alwaysAsksWhichTv_evenWithOne_andSwitchTv() throws Exception {
         final FakeTv tv = new FakeTv();
         tv.start();

@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.4.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.4.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.5.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.5.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -61,6 +61,10 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   its own copy.)
 - **Show on TV without a TV screen** (a TV with only Chromecast): the page opens on the phone with the blue
   Chromecast bar, so its video goes to the TV in one more tap. Wireless DeX help is one tap away.
+- **Channels:** save the links you watch as numbered channels (＋ Add channel, with 📋 Paste link) and switch with
+  one tap from the browser remote or the 📺 button on the page. Without a TV screen the channel opens on the phone
+  straight away; while casting, the TV switches to the channel's video by itself once the page plays it (same
+  connection). Hold a channel to rename, reorder, copy or remove it. Up to 50.
 - **Copy and paste links on the page:** hold a link to copy, open or share it (holding text still selects it). The
   🔗 button copies or shares the page's own link, or goes to a link you copied (words around it are fine).
 - **Back to the page:** tap the cast's title in the browser remote to reopen the page the video came from (or the
@@ -105,7 +109,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-82 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+85 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

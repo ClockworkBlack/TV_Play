@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.4)
+## Review against OWASP MASVS v2.1 (TV Play 3.5)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.5
+
+- **Channels** are the saved pages, stored as before in app preferences (excluded from cloud backup, cleared by
+  "Clear data → TV Browser lists"). Only http(s) links up to 2,000 characters, names up to 60, at most 50. The
+  automatic TV switch only happens for a channel you just picked, only while a page cast is on, only once, and only
+  within two minutes; it reuses the open connection to the same TV (ad-host videos are never picked).
 
 ### Changed in 3.4
 

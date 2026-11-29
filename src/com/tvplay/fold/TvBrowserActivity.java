@@ -61,6 +61,8 @@ public class TvBrowserActivity extends Activity {
     static final String EXTRA_SOURCE = "com.tvplay.fold.SOURCE";
     /** With EXTRA_SOURCE, from "Watch on phone": play the site's own player here, sound allowed. */
     static final String EXTRA_WATCH = "com.tvplay.fold.WATCH";
+    /** Opened by tapping a channel: while casting, the TV follows to this page's video. */
+    static final String EXTRA_CHANNEL = "com.tvplay.fold.CHANNEL";
     static final String YOUTUBE_HOME = "https://m.youtube.com/";
 
     /** Told when the browser was sent to the TV but Android put it on the phone. */
@@ -90,7 +92,7 @@ public class TvBrowserActivity extends Activity {
     private boolean castMode;
     private TextView castBar, videosBtn;
     private LinearLayout castRow;
-    private TextView linkBtn;
+    private TextView linkBtn, chBtn;
     /** Casts change (started, switched, stopped): keep the bar's text right. */
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State st) { updateCastBar(); }
@@ -390,6 +392,19 @@ public class TvBrowserActivity extends Activity {
         linkBtn.setAlpha(0.9f);
         root.addView(linkBtn, lbp);
         linkBtn.setVisibility(onPhoneScreen() ? View.VISIBLE : View.GONE);
+        chBtn = new TextView(this);
+        chBtn.setTag("ch:menu");
+        chBtn.setText("📺");
+        chBtn.setTextSize(18);
+        chBtn.setGravity(Gravity.CENTER);
+        chBtn.setContentDescription("Channels: switch or add");
+        chBtn.setBackground(Ui.round(this, 0xE6161B22, 22, 0xFF2F6FEB, 1.5f));
+        chBtn.setAlpha(0.9f);
+        chBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { channelMenu(); } });
+        FrameLayout.LayoutParams chp = new FrameLayout.LayoutParams(lb, lb, Gravity.BOTTOM | Gravity.END);
+        chp.setMargins(0, 0, Math.round(px(12)), Math.round(px(156)));
+        root.addView(chBtn, chp);
+        chBtn.setVisibility(onPhoneScreen() ? View.VISIBLE : View.GONE);
         Chromecast.addListener(castListener);
 
         // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
@@ -433,6 +448,7 @@ public class TvBrowserActivity extends Activity {
         if (saved != null) web.restoreState(saved);
         else if (url != null) load(url);
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(getIntent().getBooleanExtra(EXTRA_WATCH, false));
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CHANNEL, false)) { if (url != null) pageUrl = url; armChannelSwitch(); }
         TvPlayService.start(this);
     }
 
@@ -444,6 +460,7 @@ public class TvBrowserActivity extends Activity {
         // Don't restart a page that's already open (e.g. tapping Chromecast again while it plays).
         if (url != null && web != null && !url.equals(web.getUrl())) load(url);
         if (intent.getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(intent.getBooleanExtra(EXTRA_WATCH, false));
+        if (intent.getBooleanExtra(EXTRA_CHANNEL, false)) { if (url != null) pageUrl = url; armChannelSwitch(); }
     }
 
     /** Back on the page a cast came from: keep the phone's copy of its video muted (YouTube: paused) while the TV plays. */
@@ -709,7 +726,73 @@ public class TvBrowserActivity extends Activity {
         if (u.getHost() != null && AdBlock.isAdHost(u.getHost())) return; // video ads
         for (CastMedia.Found o : media) if (o.url.equals(f.url)) return;
         if (!CastMedia.isPart(f, media)) media.add(f);
-        h.post(new Runnable() { @Override public void run() { updateCastBar(); } });
+        h.post(new Runnable() {
+            @Override public void run() {
+                updateCastBar();
+                if (channelSwitchArmed()) followChannel();
+            }
+        });
+    }
+
+    /** Until when a channel you switched to sends its video to the TV by itself (0: off). */
+    private long channelAutoUntil;
+    static final long CHANNEL_AUTO_MS = 120_000;
+
+    boolean channelSwitchArmed() { return channelAutoUntil > SystemClock.uptimeMillis(); }
+
+    /** A channel was opened: while a page video is on the TV, the TV switches to this page's video once it plays. */
+    void armChannelSwitch() {
+        castMode = true;
+        Chromecast.Session s = pageCast();
+        if (s != null) {
+            channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
+            show("Channel switched. Press ▶ on the video if it doesn't start; " + s.device.name + " switches to it by itself.", 4500);
+        } else {
+            channelAutoUntil = 0;
+            show("Channel switched. Start the video (▶), then tap the blue bar to send it to the TV.", 4000);
+        }
+        updateCastBar();
+    }
+
+    /** The armed channel's video showed up: send it to the TV that's casting, over the same connection. */
+    private void followChannel() {
+        Chromecast.Session s = pageCast();
+        final CastMedia.Found f = bestMedia();
+        if (s == null || f == null || f.url.equals(s.url)) return;
+        channelAutoUntil = 0;
+        CastUi.sendVideo(this, f, titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
+    }
+
+    /** Switches this page to another channel in place (no new screen). */
+    void switchChannel(String url) {
+        if (url == null) return;
+        Prefs.setLastUrl(this, url);
+        load(url);
+        pageUrl = url; // the channel's page from now on, even before it finishes loading
+        armChannelSwitch();
+    }
+
+    /** 📺: the channel list right on the page, plus adding this page. */
+    void channelMenu() {
+        final List<String[]> l = Prefs.pages(this);
+        String[] items = new String[l.size() + 1];
+        for (int i = 0; i < l.size(); i++) {
+            boolean on = pageUrl != null && BrowserActivity.samePage(pageUrl, l.get(i)[1]);
+            items[i] = (on ? "▶  " : "") + "CH " + (i + 1) + "  ·  " + l.get(i)[0];
+        }
+        items[l.size()] = "＋  Add this page as a channel";
+        Ui.show(Ui.dialog(this).setTitle(l.isEmpty() ? "Channels" : "Switch channel")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (w < l.size()) { switchChannel(l.get(w)[1]); return; }
+                        String u = pageUrl;
+                        if (u == null || !(u.startsWith("https://") || u.startsWith("http://"))) { show("Open a page first.", 2500); return; }
+                        String t = titleForRemote();
+                        if (Prefs.addChannel(TvBrowserActivity.this, t, u)) show("Added as CH " + Prefs.pages(TvBrowserActivity.this).size() + ".", 2500);
+                        else show("Couldn't add it (at most " + Prefs.MAX_CHANNELS + " channels).", 3000);
+                    }
+                })
+                .setNegativeButton("Close", null));
     }
 
     /** The video address the TV should play, or null if the page hasn't loaded one yet. */

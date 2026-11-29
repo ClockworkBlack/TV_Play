@@ -17,7 +17,7 @@ final class PrivacyTools {
     static final String SUMMARY =
             "What TV Play keeps, only on this phone:\n"
             + "• Your settings, games and apps on the TV list.\n"
-            + "• TV Browser: saved pages, the last page, sites the ad blocker learned to block, and the usual browser data "
+            + "• TV Browser: channels (saved pages), the last page, sites the ad blocker learned to block, and the usual browser data "
             + "(cookies and logins, site storage, cache).\n"
             + "• The last Chromecast TV you used (its name and local address). Casts are sent to the TV as “TV Play”, "
             + "not the page's name.\n\n"
@@ -53,7 +53,7 @@ final class PrivacyTools {
     static void clearDialog(final Activity a, final Runnable after) {
         final String[] items = {
                 "Browsing data: cookies and logins, site storage, cache, history (including the last page)",
-                "TV Browser lists: saved pages, sites the ad blocker learned",
+                "TV Browser lists: channels (saved pages), sites the ad blocker learned",
                 "Last Chromecast TV"};
         final boolean[] on = {true, false, false};
         Ui.show(Ui.dialog(a).setTitle("Clear data")

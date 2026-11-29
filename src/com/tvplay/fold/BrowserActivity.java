@@ -120,6 +120,12 @@ public class BrowserActivity extends Activity {
         row.addView(copy, cpp);
         box.addView(row, Ui.matchWrap(this, 10));
 
+        // Channels: your saved links as big tiles. One tap switches to it (and switches the TV, when casting).
+        box.addView(Ui.section(this, "📺 Channels"));
+        pagesBox = Ui.vbox(this);
+        pagesBox.setTag("ch:box");
+        box.addView(pagesBox);
+
         TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { chromecast(); }
         });
@@ -173,9 +179,6 @@ public class BrowserActivity extends Activity {
         buildTyping();
         buildRemote();
 
-        box.addView(Ui.section(this, "Saved pages"));
-        pagesBox = Ui.vbox(this);
-        box.addView(pagesBox);
 
         TextView tip = Ui.text(this, "Tip: press Home any time and use other apps; the page keeps playing on the TV. Stop it from the TV Play notification or with “Close on TV”.\n\n"
                 + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll, L1 / R1 = back / forward, Options = open a page the blocker stopped.\n\n"
@@ -993,8 +996,8 @@ public class BrowserActivity extends Activity {
         b.add(remoteButton("✕ Close on TV", new Act() { public void run(TvBrowserActivity t) { t.finish(); h.postDelayed(new Runnable() { public void run() { updateStatus(); } }, 400); } }));
         b.add(remoteButton("▲ Page up", new Act() { public void run(TvBrowserActivity t) { t.page(false); } }));
         b.add(remoteButton("▼ Page down", new Act() { public void run(TvBrowserActivity t) { t.page(true); } }));
-        b.add(remoteButton("☆ Save page", new Act() { public void run(TvBrowserActivity t) {
-            Prefs.savePage(BrowserActivity.this, t.titleForRemote(), t.urlForRemote()); renderPages(); Ui.toast(BrowserActivity.this, "Saved");
+        b.add(remoteButton("☆ Add channel", new Act() { public void run(TvBrowserActivity t) {
+            addChannelDialog(t.titleForRemote(), t.urlForRemote());
         } }));
         b.add(remoteButton("− Zoom", new Act() { public void run(TvBrowserActivity t) { t.zoom(false); } }));
         b.add(remoteButton("+ Zoom", new Act() { public void run(TvBrowserActivity t) { t.zoom(true); } }));
@@ -1013,39 +1016,177 @@ public class BrowserActivity extends Activity {
         }
     }
 
+    /** The channel tiles: two per row, numbered, the one playing now marked. Hold one for more. */
     private void renderPages() {
         pagesBox.removeAllViews();
-        List<String[]> pages = Prefs.pages(this);
-        if (pages.isEmpty()) {
-            pagesBox.addView(Ui.text(this, "None yet. Open a page on the TV and tap “☆ Save page”.", 14, Ui.SUB, false));
-            return;
-        }
-        for (final String[] p : pages) {
+        final List<String[]> pages = Prefs.pages(this);
+        String now = nowShowing();
+        List<View> tiles = new ArrayList<>();
+        for (int i = 0; i < pages.size(); i++) {
+            final String[] p = pages.get(i);
+            final int number = i + 1;
+            boolean on = now != null && samePage(now, p[1]);
             LinearLayout r = Ui.vbox(this);
-            r.setBackground(Ui.focusable(this, Ui.CARD, 14));
-            r.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+            r.setTag("ch:" + number);
+            r.setBackground(on ? Ui.round(this, 0xFF1C3A6E, 14, Ui.BLUE_HI, 2f) : Ui.focusable(this, Ui.CARD, 14));
+            r.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
             r.setFocusable(true);
             r.setClickable(true);
-            TextView t = Ui.text(this, p[0], 16, Ui.TEXT, true);
-            Ui.ellipsize(t, 1);
-            TextView u = Ui.text(this, p[1], 12, Ui.SUB, false);
-            Ui.ellipsize(u, 1);
+            TextView n = Ui.text(this, (on ? "▶ " : "") + "CH " + number, 12, on ? Ui.TEXT : Ui.BLUE_HI, true);
+            TextView t = Ui.text(this, p[0], 15, Ui.TEXT, true);
+            Ui.ellipsize(t, 2);
+            r.addView(n);
             r.addView(t);
-            r.addView(u);
-            r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show(p[1]); } });
+            r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openChannel(p[1]); } });
             r.setOnLongClickListener(new View.OnLongClickListener() {
-                @Override public boolean onLongClick(View v) {
-                    Ui.show(Ui.dialog(BrowserActivity.this).setTitle(p[0])
-                            .setItems(new String[]{"Show on TV", "Remove"}, new android.content.DialogInterface.OnClickListener() {
-                                @Override public void onClick(android.content.DialogInterface d, int w) {
-                                    if (w == 0) show(p[1]); else { Prefs.removePage(BrowserActivity.this, p[1]); renderPages(); }
-                                }
-                            }));
-                    return true;
-                }
+                @Override public boolean onLongClick(View v) { channelMenu(p, number, pages.size()); return true; }
             });
-            pagesBox.addView(r, Ui.matchWrap(this, 8));
+            tiles.add(r);
         }
+        TextView add = Ui.button(this, "＋  Add channel", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { addChannelDialog(null, null); }
+        });
+        add.setTextSize(15);
+        add.setTag("ch:add");
+        tiles.add(add);
+        LinearLayout row = null;
+        for (int i = 0; i < tiles.size(); i++) {
+            if (i % 2 == 0) {
+                row = Ui.hbox(this);
+                pagesBox.addView(row, Ui.matchWrap(this, 8));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i % 2 == 1) lp.leftMargin = Ui.dp(this, 8);
+            row.addView(tiles.get(i), lp);
+        }
+        if (tiles.size() % 2 == 1) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        if (pages.isEmpty()) {
+            TextView hint = Ui.text(this, "Add the links you watch as channels, then switch between them with one tap. "
+                    + "While casting, switching a channel switches the TV too once its video starts.", 13, Ui.SUB, false);
+            hint.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), 0);
+            pagesBox.addView(hint);
+        }
+    }
+
+    /** The page open now (on the TV, or on the phone for Chromecast), or the page the cast came from. */
+    private String nowShowing() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (b != null && !b.isFinishing() && b.urlForRemote() != null) return b.urlForRemote();
+        Chromecast.Session s = Chromecast.session();
+        return s == null ? null : s.sourcePage();
+    }
+
+    /**
+     * Switches to a channel with as little in the way as possible: with a TV screen, the page goes to the TV; without
+     * one (Chromecast TVs), it opens on the phone straight away (no questions), in the page that's already open if
+     * there is one. While casting, the TV switches to the channel's video as soon as the page plays it.
+     */
+    void openChannel(String url) {
+        if (url == null) return;
+        address.setText(url);
+        Prefs.setLastUrl(this, url);
+        if (Displays.findTv(this) != null) { show(url); return; }
+        startActivity(new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, url)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .putExtra(TvBrowserActivity.EXTRA_CHANNEL, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        h.postDelayed(new Runnable() { @Override public void run() { renderPages(); } }, 600);
+    }
+
+    private void channelMenu(final String[] p, final int number, final int count) {
+        Ui.show(Ui.dialog(this).setTitle("CH " + number + " · " + p[0])
+                .setItems(new String[]{"▶  Open", "✎  Rename", "▲  Move up", "▼  Move down", "📋  Copy link", "🗑  Remove"},
+                        new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        switch (w) {
+                            case 0: openChannel(p[1]); break;
+                            case 1: renameDialog(p); break;
+                            case 2: Prefs.moveChannel(BrowserActivity.this, p[1], -1); renderPages(); break;
+                            case 3: Prefs.moveChannel(BrowserActivity.this, p[1], 1); renderPages(); break;
+                            case 4: copyToClipboard(BrowserActivity.this, p[1]); break;
+                            default: Prefs.removePage(BrowserActivity.this, p[1]); renderPages(); break;
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void renameDialog(final String[] p) {
+        final EditText name = channelField(p[0], "Name");
+        Ui.show(Ui.dialog(this).setTitle("Rename channel").setView(padded(name))
+                .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        Prefs.renameChannel(BrowserActivity.this, p[1], name.getText().toString());
+                        renderPages();
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    /** Name + link, filled in with the page you're on (if any). 📋 fills the link from the clipboard. */
+    void addChannelDialog(String title, String url) {
+        if (url == null) {
+            TvBrowserActivity b = TvBrowserActivity.current();
+            if (b != null && !b.isFinishing()) { url = b.urlForRemote(); title = b.titleForRemote(); }
+        }
+        if (url != null && !(url.startsWith("https://") || url.startsWith("http://"))) url = null;
+        final EditText link = channelField(url == null ? "" : url, "Link (https://…)");
+        link.setTag("ch:link");
+        final EditText name = channelField(title == null ? "" : title, "Name (optional)");
+        name.setTag("ch:name");
+        LinearLayout v = Ui.vbox(this);
+        v.addView(link);
+        TextView paste = Ui.button(this, "📋  Paste link", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View x) {
+                String u = linkFromClipboard(BrowserActivity.this);
+                if (u == null) { Ui.toast(BrowserActivity.this, "Nothing to paste. Copy a link first."); return; }
+                link.setText(u);
+            }
+        });
+        paste.setTextSize(14);
+        paste.setTag("ch:paste");
+        v.addView(paste, Ui.matchWrap(this, 8));
+        v.addView(name, Ui.matchWrap(this, 8));
+        Ui.show(Ui.dialog(this).setTitle("Add channel").setView(padded(v))
+                .setPositiveButton("Add", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        String u = TvBrowserActivity.normalize(link.getText().toString());
+                        String n = name.getText().toString().trim();
+                        if (n.isEmpty() && u != null) { String host = Uri.parse(u).getHost(); n = host == null ? u : host.replaceFirst("^www\\.", ""); }
+                        if (u == null || u.startsWith("https://www.google.com/search?") && !link.getText().toString().contains("google.")) {
+                            Ui.toast(BrowserActivity.this, "That isn't a link. Paste or type the page's address.");
+                            return;
+                        }
+                        if (!Prefs.addChannel(BrowserActivity.this, n, u)) {
+                            Ui.toast(BrowserActivity.this, "Couldn't add it (at most " + Prefs.MAX_CHANNELS + " channels).");
+                            return;
+                        }
+                        renderPages();
+                        Ui.toast(BrowserActivity.this, "Added as CH " + Prefs.pages(BrowserActivity.this).size());
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private EditText channelField(String text, String hint) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(text);
+        e.setHint(hint);
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.DIM);
+        e.setTextSize(16);
+        e.setSelectAllOnFocus(true);
+        return e;
+    }
+
+    private View padded(View v) {
+        android.widget.FrameLayout f = new android.widget.FrameLayout(this);
+        f.setPadding(Ui.dp(this, 20), Ui.dp(this, 8), Ui.dp(this, 20), 0);
+        f.addView(v);
+        return f;
     }
 
     /** Drag = move the TV pointer, tap = click, two fingers = scroll. */

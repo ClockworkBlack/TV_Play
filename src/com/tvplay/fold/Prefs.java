@@ -126,7 +126,7 @@ final class Prefs {
     static void savePage(Context c, String title, String url) {
         List<String[]> l = pages(c);
         for (int i = l.size() - 1; i >= 0; i--) if (l.get(i)[1].equals(url)) l.remove(i);
-        l.add(0, new String[]{title == null || title.trim().isEmpty() ? url : title.trim(), url});
+        l.add(new String[]{title == null || title.trim().isEmpty() ? url : title.trim(), url}); // last channel
         writePages(c, l);
     }
 
@@ -134,6 +134,51 @@ final class Prefs {
         List<String[]> l = pages(c);
         for (int i = l.size() - 1; i >= 0; i--) if (l.get(i)[1].equals(url)) l.remove(i);
         writePages(c, l);
+    }
+
+    // Channels: the saved pages, in your order (channel 1 first). Tap one to switch to it.
+    static final int MAX_CHANNELS = 50;
+
+    /** Adds [url] as the last channel (or keeps its place if it's already one, with the new name). */
+    static boolean addChannel(Context c, String title, String url) {
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://")) || url.length() > 2000) return false;
+        String t = title == null || title.trim().isEmpty() ? url : title.trim();
+        if (t.length() > 60) t = t.substring(0, 60);
+        List<String[]> l = pages(c);
+        for (String[] p : l) if (p[1].equals(url)) { p[0] = t; writePages(c, l); return true; }
+        if (l.size() >= MAX_CHANNELS) return false;
+        l.add(new String[]{t, url});
+        writePages(c, l);
+        return true;
+    }
+
+    static void renameChannel(Context c, String url, String title) {
+        if (title == null || title.trim().isEmpty()) return;
+        List<String[]> l = pages(c);
+        for (String[] p : l) if (p[1].equals(url)) p[0] = title.trim().length() > 60 ? title.trim().substring(0, 60) : title.trim();
+        writePages(c, l);
+    }
+
+    /** Moves a channel up (-1) or down (+1). */
+    static void moveChannel(Context c, String url, int by) {
+        List<String[]> l = pages(c);
+        for (int i = 0; i < l.size(); i++) {
+            if (!l.get(i)[1].equals(url)) continue;
+            int j = Math.max(0, Math.min(l.size() - 1, i + by));
+            l.add(j, l.remove(i));
+            break;
+        }
+        writePages(c, l);
+    }
+
+    /** The channel after (+1) or before (-1) [url], wrapping around; the first one if [url] isn't a channel. */
+    static String[] nextChannel(Context c, String url, int by) {
+        List<String[]> l = pages(c);
+        if (l.isEmpty()) return null;
+        int at = -1;
+        for (int i = 0; i < l.size(); i++) if (l.get(i)[1].equals(url)) at = i;
+        if (at < 0) return l.get(by > 0 ? 0 : l.size() - 1);
+        return l.get(((at + by) % l.size() + l.size()) % l.size());
     }
 
     private static void writePages(Context c, List<String[]> l) {

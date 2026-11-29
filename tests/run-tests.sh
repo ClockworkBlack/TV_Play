@@ -37,4 +37,4 @@ CP="$(ls "$T"/lib/*.jar | tr '\n' ':')$P/build/classes:$JAR"
 javac -nowarn -encoding UTF-8 -d "$B/classes" -cp "$CP" "$T"/src/com/tvplay/fold/*.java
 cd "$T"
 java -Dtvplay.pics="$B/pics" -cp "$B/cfg:$B/classes:$CP" org.junit.runner.JUnitCore \
-  com.tvplay.fold.SmokeTest com.tvplay.fold.ChromecastTest com.tvplay.fold.PictureTest com.tvplay.fold.SecurityTest com.tvplay.fold.YouTubeTest com.tvplay.fold.WatchTest
+  com.tvplay.fold.SmokeTest com.tvplay.fold.ChromecastTest com.tvplay.fold.PictureTest com.tvplay.fold.SecurityTest com.tvplay.fold.YouTubeTest com.tvplay.fold.WatchTest com.tvplay.fold.ChannelTest

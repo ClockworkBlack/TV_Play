@@ -37,7 +37,7 @@ public class BrowserActivity extends Activity {
     private EditText address;
     private TextView nowOn;
     private LinearLayout remoteBox, pagesBox;
-    private TextView desktopBtn, adBtn, adInfo, blockedBtn;
+    private TextView desktopBtn, adBtn, adInfo, blockedBtn, cookieBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
     private TextView castStatus, castPause, castVolDown, castVolUp;
@@ -185,6 +185,18 @@ public class BrowserActivity extends Activity {
         lp4.leftMargin = Ui.dp(this, 10);
         row4.addView(learnedBtn, lp4);
         box.addView(row4, Ui.matchWrap(this, 10));
+        cookieBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !Prefs.thirdPartyCookies(BrowserActivity.this);
+                Prefs.setThirdPartyCookies(BrowserActivity.this, on);
+                TvBrowserActivity b = TvBrowserActivity.current();
+                if (b != null) b.setThirdPartyCookies(on);
+                updateStatus();
+            }
+        });
+        cookieBtn.setTextSize(14);
+        cookieBtn.setTag("cookies:3p");
+        box.addView(cookieBtn, Ui.matchWrap(this, 10));
 
         adInfo = Ui.text(this, "", 12, Ui.DIM, false);
         adInfo.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
@@ -213,6 +225,8 @@ public class BrowserActivity extends Activity {
         TextView tip = Ui.text(this, "Tip: press Home any time and use other apps; the page keeps playing on the TV. Stop it from the TV Play notification or with “Close on TV”.\n\n"
                 + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll, L1 / R1 = back / forward, Options = open a page the blocker stopped.\n\n"
                 + "Ad blocker: stops known ad sites, pop-up windows and pages that try to send you somewhere else. If a click does nothing on a page full of ads, the ad ate that click; click again. If it blocks a page you wanted, tap “Open blocked page”.\n\n"
+                + "Third-party cookies are off, so sites embedded in pages can't follow you from site to site. If a sign-in box inside a page or an embedded video won't work, turn them on.\n\n"
+                + "While the phone is locked, the page keeps playing on the TV but can't be used (△ still plays and pauses). Unlock the phone to use it.\n\n"
                 + "Some streaming services only play in their own app or in Chrome; use “Open in Chrome instead” for those.",
                 13, Ui.SUB, false);
         tip.setPadding(Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 4), 0);
@@ -225,7 +239,18 @@ public class BrowserActivity extends Activity {
         TextView privacy = Ui.text(this, "🔒 Privacy: clear cookies, logins and browsing data ›", 13, Ui.FOCUS, false);
         privacy.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 8));
         privacy.setTag("privacy:link");
-        privacy.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { PrivacyTools.clearDialog(BrowserActivity.this); } });
+        privacy.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                PrivacyTools.clearDialog(BrowserActivity.this, new Runnable() {
+                    @Override public void run() {
+                        // Stop showing what was just cleared.
+                        address.setText(Prefs.lastUrl(BrowserActivity.this));
+                        renderPages();
+                        updateStatus();
+                    }
+                });
+            }
+        });
         box.addView(privacy);
         setContentView(scroll);
     }
@@ -260,6 +285,7 @@ public class BrowserActivity extends Activity {
         TvBrowserActivity b = TvBrowserActivity.current();
         Display tv = Displays.findTv(this);
         setIfChanged(desktopBtn, "Desktop site: " + (Prefs.desktopSite(this) ? "On" : "Off"));
+        setIfChanged(cookieBtn, "🍪 Third-party cookies: " + (Prefs.thirdPartyCookies(this) ? "On" : "Off"));
         boolean ad = Prefs.adBlock(this);
         // While you're typing, leave the counters alone so nothing on screen moves under your fingers.
         boolean typing = (typeBox != null && typeBox.hasFocus()) || address.hasFocus();
@@ -642,10 +668,14 @@ public class BrowserActivity extends Activity {
      */
     void applyMask(boolean mask) {
         if (typeBox == null || mask == maskedNow) return;
+        boolean wasMasked = maskedNow;
         maskedNow = mask;
-        int sel = typeBox.getSelectionEnd();
         boolean live = typingLive;
         typingLive = false; // changing how the box looks must not send anything to the TV
+        // What was typed while hidden stays hidden: it's cleared from the phone box (the TV page keeps it), never
+        // shown in clear once the next, ordinary field is selected.
+        if (wasMasked && !mask) forgetTyped();
+        int sel = typeBox.getSelectionEnd();
         typeBox.setInputType(InputType.TYPE_CLASS_TEXT
                 | (mask ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
         typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
@@ -654,8 +684,28 @@ public class BrowserActivity extends Activity {
         typingLive = live;
         if (mask) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Android 12+: no other app's windows (a fake keyboard, say) may draw over this screen while a password is typed.
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try { getWindow().setHideOverlayWindows(mask); } catch (SecurityException ignored) {}
+        }
         if (maskNote != null) maskNote.setVisibility(mask ? View.VISIBLE : View.GONE);
         if (hideBtn != null) hideBtn.setText(hideTyping ? "🔓 Show typing" : "🔒 Hide typing");
+    }
+
+    /** Empties the phone's typing box without touching what's already in the TV page's field. */
+    private void forgetTyped() {
+        boolean live = typingLive;
+        typingLive = false;
+        typeBox.setText("");
+        sentText = "";
+        typingLive = live;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Leaving this screen: a hidden password doesn't stay in the box (or in the screen's saved state).
+        if (maskedNow && typeBox != null) forgetTyped();
     }
 
     boolean typingMasked() { return maskedNow; }

@@ -47,6 +47,13 @@ final class Chromecast {
     static final String NS_RECV = "urn:x-cast:com.google.cast.receiver";
     static final String NS_MEDIA = "urn:x-cast:com.google.cast.media";
 
+    /** Largest Cast message accepted from a TV (real ones are a few KB). Applies to every read. */
+    static final int MAX_FRAME = 1 << 20;
+    /** Most TVs the chooser lists. */
+    static final int MAX_DEVICES = 64;
+    /** "Stop Chromecast" gives up on a TV that hasn't finished answering by then. */
+    static final int STOP_DEADLINE_MS = 6000;
+
     // ------------------------------------------------------------------ devices
 
     static final class Device {
@@ -152,6 +159,8 @@ final class Chromecast {
                 for (int i = 0; i < found.size(); i++) {
                     if (found.get(i).host.equals(d.host)) { found.set(i, d); notifyChanged(); return; }
                 }
+                // Announcements come from anyone on the Wi-Fi: a flood of fake TVs can't grow the list without end.
+                if (found.size() >= MAX_DEVICES) return;
                 found.add(d);
             }
             notifyChanged();
@@ -270,9 +279,21 @@ final class Chromecast {
 
     private static int stopRemote(Device d) {
         Socket s = null;
+        Thread deadline = null;
         try {
             s = Session.open(d);
             s.setSoTimeout(4000);
+            // The read timeout is per read: a "TV" that trickles bytes could keep this going forever. Close the
+            // connection at the deadline whatever it's doing.
+            final Socket sock = s;
+            deadline = new Thread(new Runnable() {
+                @Override public void run() {
+                    try { Thread.sleep(STOP_DEADLINE_MS); } catch (InterruptedException e) { return; }
+                    try { sock.close(); } catch (IOException ignored) {}
+                }
+            }, "tvplay-cast-stop-deadline");
+            deadline.setDaemon(true);
+            deadline.start();
             OutputStream o = s.getOutputStream();
             InputStream in = s.getInputStream();
             write(o, new Message("sender-0", "receiver-0", NS_CONN, "{\"type\":\"CONNECT\",\"origin\":{}}"));
@@ -289,8 +310,7 @@ final class Chromecast {
                 for (int i = 0; apps != null && i < apps.length(); i++) {
                     JSONObject a = apps.optJSONObject(i);
                     if (a != null && MEDIA_APP.equals(a.optString("appId"))) {
-                        write(o, new Message("sender-0", "receiver-0", NS_RECV,
-                                "{\"type\":\"STOP\",\"sessionId\":\"" + a.optString("sessionId") + "\",\"requestId\":2}"));
+                        write(o, new Message("sender-0", "receiver-0", NS_RECV, stopJson(a.optString("sessionId"), 2)));
                         try { Thread.sleep(300); } catch (InterruptedException ignored) {}
                         return STOPPED;
                     }
@@ -301,7 +321,17 @@ final class Chromecast {
         } catch (IOException | RuntimeException e) {
             return UNREACHABLE;
         } finally {
+            if (deadline != null) deadline.interrupt();
             if (s != null) try { s.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    /** The TV's session id is the TV's data: quoted as JSON, never pasted into the message. */
+    static String stopJson(String sessionId, int requestId) {
+        try {
+            return new JSONObject().put("type", "STOP").put("sessionId", sessionId).put("requestId", requestId).toString();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -391,13 +421,9 @@ final class Chromecast {
                 os = socket.getOutputStream();
                 send("receiver-0", NS_CONN, "{\"type\":\"CONNECT\",\"origin\":{}}");
                 send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + MEDIA_APP + "\",\"requestId\":" + nextId() + "}");
-                DataInputStream in = new DataInputStream(socket.getInputStream());
+                InputStream in = socket.getInputStream();
                 while (!closed) {
-                    int len = in.readInt();
-                    if (len <= 0 || len > 1 << 20) throw new IOException("bad frame");
-                    byte[] b = new byte[len];
-                    in.readFully(b);
-                    Message m = Message.decode(b);
+                    Message m = read(in);
                     if (m.payload != null) handle(m);
                 }
             } catch (IOException | RuntimeException e) {
@@ -530,7 +556,7 @@ final class Chromecast {
         void close(boolean stopOnTv) {
             if (closed) return;
             if (stopOnTv && appSessionId != null && !appSessionId.isEmpty()) {
-                send("receiver-0", NS_RECV, "{\"type\":\"STOP\",\"sessionId\":\"" + appSessionId + "\",\"requestId\":" + nextId() + "}");
+                send("receiver-0", NS_RECV, stopJson(appSessionId, nextId()));
             }
             state.ended = true;
             closed = true;
@@ -680,10 +706,14 @@ final class Chromecast {
         }
     }
 
-    /** Reads one framed message (for tests / fake TVs). */
+    /**
+     * Reads one framed message: a 4-byte length, then the message. Every connection reads through here, so a
+     * bogus length (up to 2 GB) from a device on the network is refused instead of crashing the app.
+     */
     static Message read(InputStream in) throws IOException {
         DataInputStream d = new DataInputStream(in);
         int len = d.readInt();
+        if (len <= 0 || len > MAX_FRAME) throw new IOException("bad frame length " + len);
         byte[] b = new byte[len];
         d.readFully(b);
         return Message.decode(b);

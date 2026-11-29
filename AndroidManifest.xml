@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tvplay.fold"
-    android:versionCode="16"
-    android:versionName="2.5">
+    android:versionCode="17"
+    android:versionName="2.6">
 
     <!-- Rumble test for the controller. -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 12+: other apps can't draw over the browser remote while a password is typed (install-time, no prompt) -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -80,19 +82,20 @@
             android:theme="@style/BlackTheme"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
 
-        <!-- Invisible: puts the controller back on the TV game, then closes. -->
+        <!-- Invisible: puts the controller back on the TV game, then closes. Not exported: the home-screen shortcut,
+             the Quick Settings tile and the notification all start it as TV Play itself. -->
         <activity
             android:name=".RefocusActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="com.tvplay.fold.refocus"
             android:theme="@style/InvisibleTheme" />
 
-        <!-- Invisible: "Stop Chromecast" shortcut. -->
+        <!-- Invisible: "Stop Chromecast" shortcut (not exported, like the other shortcut screens). -->
         <activity
             android:name=".StopCastActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="com.tvplay.fold.stopcast"
@@ -100,7 +103,7 @@
 
         <activity
             android:name=".ControllerTestActivity"
-            android:exported="true"
+            android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
 
         <!-- The web page shown on the TV, in its own task so the phone stays free. -->
@@ -124,7 +127,7 @@
 
         <activity
             android:name=".BrowserActivity"
-            android:exported="true"
+            android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
 

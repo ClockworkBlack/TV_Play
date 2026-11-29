@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">TV Play</string>
     <string name="guard_label">TV Play Controller Guard</string>
-    <string name="guard_description">While a game is running on your TV, Controller Guard watches for PS5 controller button presses that land on the phone screen instead of the game (this happens after a stray touch or a pop-up on the phone). It sends the controller straight back to the TV game and shows a short note on the TV. It only reacts to game-controller buttons, only during a TV Play session, and it never reads or stores what you type.</string>
+    <string name="guard_description">While a game is running on your TV, Controller Guard watches for PS5 controller button presses that land on the phone screen instead of the game (this happens after a stray touch or a pop-up on the phone). It sends the controller straight back to the TV game and shows a short note on the TV. It is only active during a TV Play session. Android then passes key presses through it: it ignores everything except game-controller buttons, never reads or stores what you type, and never reads the screen's text (it only checks which app is in front).</string>
     <string name="guard_summary">Keeps your controller connected to the TV game</string>
     <string name="tile_label">Fix controller</string>
     <string name="sc_fix_short">Fix controller</string>

@@ -91,13 +91,13 @@ final class PrivacyTools {
     }
 
     static void forgetBrowserLists(Context c) {
-        Prefs.sp(c).edit().remove("pages").remove("o.url").apply();
+        Prefs.sp(c).edit().remove("pages").remove("o.url").remove("ch.srv").apply();
         AdBlock.clearLearned(c);
     }
 
     static void forgetChromecast(Context c) {
         if (Chromecast.active()) Chromecast.stop();
-        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove(GoogleHome.HINT_PREF)
+        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove("ch.target").remove("ch.cc.name").remove("ch.cc.host").remove("ch.cc.port").remove(GoogleHome.HINT_PREF)
                 .remove(YouTubeCast.OLD_ID_PREF).apply();
     }
 

@@ -92,7 +92,11 @@ public class ChromecastTest {
         volatile String ytPlaying; // what the fake YouTube app is playing (set by the fake YouTube service)
         /** Plays "another phone on the Wi-Fi": sends the TV's status as if someone else changed it. */
         synchronized void push(String from, String ns, String json) throws Exception { send(new Chromecast.Message(from, "*", ns, json)); }
-        synchronized void send(Chromecast.Message m) throws Exception { Chromecast.write(out, m); }
+        synchronized void send(Chromecast.Message m) throws Exception {
+            // Like a real TV: a reply that can't be delivered (the phone just hung up) doesn't stop it reading what
+            // the phone sent before hanging up (e.g. STOP).
+            try { Chromecast.write(out, m); } catch (java.io.IOException ignored) {}
+        }
         FakeTv() throws Exception { ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()); setDaemon(true); }
         @Override public void run() {
             try (Socket s = ss.accept()) {
@@ -242,8 +246,8 @@ public class ChromecastTest {
     }
 
     @Test public void googleHome_namesTheTv_opensGoogleHome_andHintsOnce() throws Exception {
-        String steps = GoogleHome.steps("Living Room TV");
-        assertTrue(steps.contains("“Living Room TV”"));
+        String steps = GoogleHome.steps("Example TV");
+        assertTrue(steps.contains("“Example TV”"));
         assertTrue(steps.contains("Recognition & sharing"));
         assertTrue(steps.contains("Let others control your cast media"));
         assertTrue(steps.contains("YouTube"));
@@ -254,7 +258,7 @@ public class ChromecastTest {
         assertNotNull(a.getWindow().getDecorView().findViewWithTag("cc:home"));
 
         // Not installed: the button offers the Play Store.
-        Chromecast.remember(a, new Chromecast.Device("Living Room TV", "127.0.0.1", 8009, null));
+        Chromecast.remember(a, new Chromecast.Device("Example TV", "127.0.0.1", 8009, null));
         GoogleHome.show(a);
         android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertEquals("Get Google Home", d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).getText().toString());
@@ -708,7 +712,7 @@ public class ChromecastTest {
         c.pause().resume();
         ShadowLooper.idleMainLooper();
         View box = a.getWindow().getDecorView().findViewWithTag("cc:box");
-        assertNotNull("Switch video in the remote", a.getWindow().getDecorView().findViewWithTag("cc:video"));
+        assertNotNull("Switch server (or video) in the remote", a.getWindow().getDecorView().findViewWithTag("cc:server"));
         assertNotNull(a.getWindow().getDecorView().findViewWithTag("cc:switch"));
         assertEquals(View.VISIBLE, box.getVisibility());
         a.getWindow().getDecorView().findViewWithTag("cc:stop").performClick();

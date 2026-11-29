@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.content.Intent;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.Gravity;
@@ -63,6 +64,8 @@ public class TvBrowserActivity extends Activity {
     static final String EXTRA_WATCH = "com.tvplay.fold.WATCH";
     /** Opened by tapping a channel: while casting, the TV follows to this page's video. */
     static final String EXTRA_CHANNEL = "com.tvplay.fold.CHANNEL";
+    /** With EXTRA_CHANNEL: when nothing is casting yet, cast the channel's video to the channels' Chromecast TV by itself. */
+    static final String EXTRA_AUTOCAST = "com.tvplay.fold.AUTOCAST";
     static final String YOUTUBE_HOME = "https://m.youtube.com/";
 
     /** Told when the browser was sent to the TV but Android put it on the phone. */
@@ -92,7 +95,13 @@ public class TvBrowserActivity extends Activity {
     private boolean castMode;
     private TextView castBar, videosBtn;
     private LinearLayout castRow;
-    private TextView linkBtn, chBtn;
+    private TextView linkBtn, chBtn, menuBtn, srvBtn;
+
+    /** To TV Play's browser menu, leaving this page open (and any cast playing). */
+    void toMenu() {
+        startActivity(new Intent(this, BrowserActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
     /** Casts change (started, switched, stopped): keep the bar's text right. */
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State st) { updateCastBar(); }
@@ -258,6 +267,12 @@ public class TvBrowserActivity extends Activity {
                 if (userLoadUntil == Long.MAX_VALUE) userLoadUntil = SystemClock.uptimeMillis() + 1500;
                 if (url != null && url.startsWith("http")) Prefs.setLastUrl(TvBrowserActivity.this, url);
                 TvPlayService.update(TvBrowserActivity.this);
+                if (castMode) {
+                    h.removeCallbacks(findServers);
+                    h.postDelayed(findServers, 1500);
+                    h.postDelayed(findServers, 5000);
+                    h.postDelayed(findServers, 10000);
+                }
             }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
                 // The page's renderer crashed (a page can cause that) or Android stopped it to free memory. Left
@@ -370,6 +385,18 @@ public class TvBrowserActivity extends Activity {
         LinearLayout.LayoutParams vbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         vbp.leftMargin = Math.round(px(10));
         castRow.addView(videosBtn, vbp);
+        srvBtn = new TextView(this);
+        srvBtn.setTag("srv:menu");
+        srvBtn.setTextColor(Color.WHITE);
+        srvBtn.setTextSize(16);
+        srvBtn.setGravity(Gravity.CENTER);
+        srvBtn.setPadding(Math.round(px(12)), Math.round(px(14)), Math.round(px(12)), Math.round(px(14)));
+        srvBtn.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
+        srvBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { serverMenu(TvBrowserActivity.this); } });
+        srvBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        sbp.leftMargin = Math.round(px(10));
+        castRow.addView(srvBtn, sbp);
         FrameLayout.LayoutParams cbp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         int m = Math.round(px(12));
@@ -405,6 +432,16 @@ public class TvBrowserActivity extends Activity {
         chp.setMargins(0, 0, Math.round(px(12)), Math.round(px(156)));
         root.addView(chBtn, chp);
         chBtn.setVisibility(onPhoneScreen() ? View.VISIBLE : View.GONE);
+        // ← back to TV Play's browser menu (the page keeps playing; "Back to the page" there returns here).
+        menuBtn = Ui.navButton(this, "←", new View.OnClickListener() { @Override public void onClick(View v) { toMenu(); } });
+        menuBtn.setTag("nav:menu");
+        menuBtn.setTextSize(20);
+        menuBtn.setPadding(0, 0, 0, Math.round(px(2)));
+        menuBtn.setContentDescription("Back to TV Play's menu");
+        FrameLayout.LayoutParams mbp = new FrameLayout.LayoutParams(lb, lb, Gravity.BOTTOM | Gravity.END);
+        mbp.setMargins(0, 0, Math.round(px(12)), Math.round(px(208)));
+        root.addView(menuBtn, mbp);
+        menuBtn.setVisibility(onPhoneScreen() ? View.VISIBLE : View.GONE);
         Chromecast.addListener(castListener);
 
         // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
@@ -448,7 +485,10 @@ public class TvBrowserActivity extends Activity {
         if (saved != null) web.restoreState(saved);
         else if (url != null) load(url);
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(getIntent().getBooleanExtra(EXTRA_WATCH, false));
-        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CHANNEL, false)) { if (url != null) pageUrl = url; armChannelSwitch(); }
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CHANNEL, false)) {
+            if (url != null) pageUrl = url;
+            armChannelSwitch(getIntent().getBooleanExtra(EXTRA_AUTOCAST, false));
+        }
         TvPlayService.start(this);
     }
 
@@ -460,7 +500,10 @@ public class TvBrowserActivity extends Activity {
         // Don't restart a page that's already open (e.g. tapping Chromecast again while it plays).
         if (url != null && web != null && !url.equals(web.getUrl())) load(url);
         if (intent.getBooleanExtra(EXTRA_SOURCE, false)) quietForCast(intent.getBooleanExtra(EXTRA_WATCH, false));
-        if (intent.getBooleanExtra(EXTRA_CHANNEL, false)) { if (url != null) pageUrl = url; armChannelSwitch(); }
+        if (intent.getBooleanExtra(EXTRA_CHANNEL, false)) {
+            if (url != null) pageUrl = url;
+            armChannelSwitch(intent.getBooleanExtra(EXTRA_AUTOCAST, false));
+        }
     }
 
     /** Back on the page a cast came from: keep the phone's copy of its video muted (YouTube: paused) while the TV plays. */
@@ -724,6 +767,8 @@ public class TvBrowserActivity extends Activity {
         final CastMedia.Found f = CastMedia.classify(u);
         if (f == null) return;
         if (u.getHost() != null && AdBlock.isAdHost(u.getHost())) return; // video ads
+        lastStream = f.url;
+        lastStreamAt = SystemClock.uptimeMillis();
         for (CastMedia.Found o : media) if (o.url.equals(f.url)) return;
         if (!CastMedia.isPart(f, media)) media.add(f);
         h.post(new Runnable() {
@@ -741,26 +786,323 @@ public class TvBrowserActivity extends Activity {
     boolean channelSwitchArmed() { return channelAutoUntil > SystemClock.uptimeMillis(); }
 
     /** A channel was opened: while a page video is on the TV, the TV switches to this page's video once it plays. */
-    void armChannelSwitch() {
+    void armChannelSwitch() { armChannelSwitch(Prefs.channelTv(this) != null && "cc".equals(Prefs.channelTarget(this))); }
+
+    /** The Chromecast TV this channel goes to by itself when nothing is casting yet (null: you send it). */
+    Chromecast.Device autoCastTv;
+    /** Servers of this page already tried automatically (a channel's saved server is clicked once per load). */
+    private boolean savedServerApplied;
+
+    void armChannelSwitch(boolean autoCast) {
         castMode = true;
+        savedServerApplied = false;
+        servers.clear();
+        currentServer = null;
         Chromecast.Session s = pageCast();
+        autoCastTv = s == null && autoCast ? Prefs.channelTv(this) : null;
         if (s != null) {
             channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
-            show("Channel switched. Press ▶ on the video if it doesn't start; " + s.device.name + " switches to it by itself.", 4500);
+            show("Channel switched. Starting its video; " + s.device.name + " switches to it by itself.", 4500);
+        } else if (autoCastTv != null) {
+            channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
+            show("Starting the video; it goes to " + autoCastTv.name + " by itself. If it doesn't start, press ▶.", 4500);
         } else {
             channelAutoUntil = 0;
             show("Channel switched. Start the video (▶), then tap the blue bar to send it to the TV.", 4000);
         }
+        scheduleAutoPlay();
         updateCastBar();
     }
 
     /** The armed channel's video showed up: send it to the TV that's casting, over the same connection. */
     private void followChannel() {
+        if (testing) return; // the server tester is trying servers: the TV stays on what it plays
         Chromecast.Session s = pageCast();
         final CastMedia.Found f = bestMedia();
-        if (s == null || f == null || f.url.equals(s.url)) return;
+        if (f == null) return;
+        if (s == null) {
+            Chromecast.Device d = autoCastTv;
+            if (d == null || Chromecast.active()) return;
+            channelAutoUntil = 0;
+            autoCastTv = null;
+            CastUi.start(this, d, f, titleForRemote());
+            castStarted();
+            return;
+        }
+        if (f.url.equals(s.url)) return;
         channelAutoUntil = 0;
         CastUi.sendVideo(this, f, titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
+    }
+
+    // ------------------------------------------------------------------ starting the video by itself
+
+    static final long[] AUTOPLAY_AT = {2500, 6000, 10000};
+
+    private void scheduleAutoPlay() {
+        h.removeCallbacks(autoPlay);
+        autoPlayTry = 0;
+        h.postDelayed(autoPlay, AUTOPLAY_AT[0]);
+    }
+
+    private int autoPlayTry;
+
+    /**
+     * A channel was picked: until its video plays, try to start it like you would. A video element on the page is
+     * started directly; a player inside a frame gets a tap in its middle. These taps don't count as you tapping, so
+     * the pop-up blocker still stops anything they might set off.
+     */
+    private final Runnable autoPlay = new Runnable() {
+        @Override public void run() {
+            if (web == null || isFinishing() || !channelSwitchArmed() || !media.isEmpty() && pageCast() == null && autoCastTv == null) return;
+            if (!media.isEmpty()) return; // a video is loading: nothing to start
+            web.evaluateJavascript(PLAY_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String r) { tapPlayer(r); }
+            });
+            if (++autoPlayTry < AUTOPLAY_AT.length) h.postDelayed(this, AUTOPLAY_AT[autoPlayTry] - AUTOPLAY_AT[autoPlayTry - 1]);
+        }
+    };
+
+    /** Starts a video element if there is one; otherwise returns where the biggest player frame is ("x,y" in CSS px). */
+    static final String PLAY_JS = "(function(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){"
+            + "var v=vs[i];if(v.offsetWidth>80&&v.paused){try{var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}return 'played';}}"
+            + "var best=null,area=0,fs=document.querySelectorAll('iframe,video,[class*=player],[id*=player]');"
+            + "for(var j=0;j<fs.length;j++){var r=fs[j].getBoundingClientRect();var a=r.width*r.height;if(r.width>160&&r.height>90&&a>area){area=a;best=fs[j];}}"
+            + "if(!best)return '';best.scrollIntoView({block:'center'});var b=best.getBoundingClientRect();"
+            + "return (b.left+b.width/2)+','+(b.top+b.height/2)+','+(window.devicePixelRatio||1);})()";
+
+    void tapPlayer(String r) {
+        if (r == null || web == null) return;
+        String[] p = r.replace("\"", "").split(",");
+        if (p.length < 3) return;
+        try {
+            float dpr = Float.parseFloat(p[2]);
+            tapAt(Float.parseFloat(p[0]) * dpr, Float.parseFloat(p[1]) * dpr);
+        } catch (NumberFormatException ignored) {}
+    }
+
+    /** A tap on the page that, unlike the remote's click, isn't counted as you (pop-ups stay blocked). */
+    void tapAt(final float x, final float y) {
+        if (web == null || x < 0 || y < 0 || x > web.getWidth() || y > web.getHeight()) return;
+        final long down = SystemClock.uptimeMillis();
+        MotionEvent d = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0);
+        d.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        web.dispatchTouchEvent(d);
+        d.recycle();
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (web == null) return;
+                MotionEvent u = MotionEvent.obtain(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0);
+                u.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                web.dispatchTouchEvent(u);
+                u.recycle();
+            }
+        }, 60);
+    }
+
+    // ------------------------------------------------------------------ servers
+
+    /** The page's server buttons ("Server 1", "Mirror 2", …), in page order. */
+    final List<String> servers = new ArrayList<>();
+    /** The server you (or TV Play) picked last on this page. */
+    String currentServer;
+    boolean testing;
+
+    static final String SERVERS_JS = "(function(){var re=/^(server|srv|mirror|source|link|stream|player|option|backup|alt|feed|channel|hd|sd|fhd)\\s*[#:\\-]?\\s*\\d{0,2}$/i;"
+            + "var out=[],seen={},els=document.querySelectorAll('button,a,li,span,div,[role=button]');"
+            + "for(var i=0;i<els.length&&out.length<12;i++){var e=els[i];if(e.children.length>2)continue;"
+            + "var t=(e.innerText||e.textContent||'').trim().replace(/\\s+/g,' ');if(!t||t.length>20||!re.test(t))continue;"
+            + "var r=e.getBoundingClientRect();if(r.width<8||r.height<8)continue;var k=t.toLowerCase();if(seen[k])continue;seen[k]=1;"
+            + "e.setAttribute('data-tvp-srv',t);out.push(t);}return JSON.stringify(out);})()";
+
+    static String clickServerJs(String label) {
+        String q = org.json.JSONObject.quote(label);
+        return "(function(){var l=" + q + ",es=document.querySelectorAll('[data-tvp-srv]'),e=null;"
+                + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l){e=es[i];break;}"
+                + "if(!e)return 'gone';e.scrollIntoView({block:'center'});e.click();return 'ok';})()";
+    }
+
+    /** Looks for server buttons a few times while the page and its player load. */
+    private final Runnable findServers = new Runnable() {
+        @Override public void run() {
+            if (web == null || isFinishing() || !castMode) return;
+            web.evaluateJavascript(SERVERS_JS, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String r) { serversFound(parseServers(r)); }
+            });
+        }
+    };
+
+    static List<String> parseServers(String r) {
+        List<String> out = new ArrayList<>();
+        if (r == null || r.equals("null")) return out;
+        try {
+            String s = r.startsWith("\"") ? new org.json.JSONArray("[" + r + "]").getString(0) : r;
+            org.json.JSONArray a = new org.json.JSONArray(s);
+            for (int i = 0; i < a.length() && i < 12; i++) out.add(a.getString(i));
+        } catch (org.json.JSONException ignored) {}
+        return out;
+    }
+
+    void serversFound(List<String> found) {
+        if (found.size() < 2) return; // one button isn't a choice
+        servers.clear();
+        servers.addAll(found);
+        if (currentServer == null) currentServer = found.get(0);
+        // A channel you set to a server: use it (once per load), the TV follows if it's casting.
+        String saved = pageUrl == null ? null : Prefs.channelServer(this, pageUrl);
+        if (saved != null && !savedServerApplied && servers.contains(saved) && !saved.equals(currentServer)) {
+            savedServerApplied = true;
+            chooseServer(saved, false);
+        }
+        updateCastBar();
+    }
+
+    /** Switches the page to [label]; the TV follows to its video (same TV, same connection). */
+    void chooseServer(String label, boolean fromYou) {
+        if (web == null || label == null) return;
+        currentServer = label;
+        media.clear(); // the next video the page loads is this server's
+        if (pageCast() != null || autoCastTv != null) channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
+        web.evaluateJavascript(clickServerJs(label), null);
+        if (fromYou) show("Switched to " + label + "." + (pageCast() != null ? " The TV follows once it plays." : ""), 3000);
+        h.removeCallbacks(autoPlay);
+        autoPlayTry = 0;
+        h.postDelayed(autoPlay, AUTOPLAY_AT[0]);
+        updateCastBar();
+    }
+
+    /** 🛰: pick a server, test them all, or keep one for this channel. [host] shows the dialogs (this page or the remote). */
+    void serverMenu(final android.app.Activity host) {
+        if (servers.size() < 2) {
+            Ui.toast(host, "No server buttons found on this page. If the page has them, start the video first.");
+            h.post(findServers);
+            return;
+        }
+        final boolean isChannel = pageUrl != null && isChannel(pageUrl);
+        final String saved = pageUrl == null ? null : Prefs.channelServer(this, pageUrl);
+        final List<String> items = new ArrayList<>();
+        for (String s : servers) items.add((s.equals(currentServer) ? "●  " : "○  ") + s + (s.equals(saved) ? "  · channel's server" : ""));
+        items.add("⚡  Test which server is best now");
+        if (isChannel && currentServer != null) items.add("📌  Always start this channel on " + currentServer);
+        if (isChannel && saved != null) items.add("✕  Forget the channel's server (" + saved + ")");
+        Ui.show(Ui.dialog(host).setTitle("Servers")
+                .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        int n = servers.size();
+                        if (w < n) { chooseServer(servers.get(w), true); return; }
+                        if (w == n) { testServers(host); return; }
+                        String it = items.get(w);
+                        if (it.startsWith("📌")) { Prefs.setChannelServer(TvBrowserActivity.this, pageUrl, currentServer); Ui.toast(host, "This channel will start on " + currentServer + "."); }
+                        else { Prefs.setChannelServer(TvBrowserActivity.this, pageUrl, null); Ui.toast(host, "The channel starts on the page's own server again."); }
+                    }
+                })
+                .setNegativeButton("Close", null));
+    }
+
+    boolean isChannel(String url) {
+        for (String[] p : Prefs.pages(this)) if (BrowserActivity.samePage(p[1], url)) return true;
+        return false;
+    }
+
+    // ------------------------------------------------------------------ server tester
+
+    static final long TEST_WAIT_MS = 12000, TEST_SETTLE_MS = 1500;
+    /** Every stream address the page asked for, with when (also repeats), for the tester. */
+    volatile String lastStream;
+    volatile long lastStreamAt;
+    private android.app.AlertDialog testDialog;
+    final java.util.Map<String, StreamProbe.Result> testResults = new java.util.LinkedHashMap<>();
+
+    /**
+     * Tries each server in turn: switches the page to it (muted; the TV keeps playing what it plays), waits for its
+     * video, and measures it like a player would. Then lists them best first, with "Use" on each.
+     */
+    void testServers(final android.app.Activity host) {
+        if (servers.size() < 2 || testing) return;
+        testing = true;
+        testResults.clear();
+        final String original = currentServer;
+        final TextView progress = Ui.text(host, "Starting…", 15, Ui.TEXT, false);
+        progress.setPadding(Ui.dp(host, 22), Ui.dp(host, 12), Ui.dp(host, 22), 0);
+        progress.setTag("srv:progress");
+        testDialog = Ui.show(Ui.dialog(host).setTitle("Testing servers")
+                .setView(progress)
+                .setNegativeButton("Stop", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { endTest(host, original, true); }
+                }));
+        testNext(host, 0, original, progress);
+    }
+
+    private void testNext(final android.app.Activity host, final int i, final String original, final TextView progress) {
+        if (!testing) return;
+        if (i >= servers.size()) { endTest(host, original, false); return; }
+        final String label = servers.get(i);
+        progress.setText("Testing " + label + " (" + (i + 1) + " of " + servers.size() + ")…\n\n"
+                + "The page switches servers, muted. The TV keeps playing.");
+        final long clickedAt = SystemClock.uptimeMillis();
+        currentServer = label;
+        web.evaluateJavascript(clickServerJs(label), null);
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
+        h.postDelayed(new Runnable() { @Override public void run() { if (testing) web.evaluateJavascript(PLAY_JS, new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String r) { tapPlayer(r); }
+        }); } }, 2000);
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (!testing) return;
+                long now = SystemClock.uptimeMillis();
+                final String url = lastStreamAt > clickedAt + TEST_SETTLE_MS ? lastStream : null;
+                if (url == null && now - clickedAt < TEST_WAIT_MS) { h.postDelayed(this, 400); return; }
+                if (url == null) {
+                    StreamProbe.Result r = new StreamProbe.Result();
+                    r.error = "no video started";
+                    testResults.put(label, r);
+                    testNext(host, i + 1, original, progress);
+                    return;
+                }
+                final java.util.Map<String, String> headers = WatchActivity.headersFor(TvBrowserActivity.this, url, pageUrl);
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final StreamProbe.Result r = StreamProbe.measure(url, headers);
+                        h.post(new Runnable() {
+                            @Override public void run() {
+                                if (!testing) return;
+                                testResults.put(label, r);
+                                testNext(host, i + 1, original, progress);
+                            }
+                        });
+                    }
+                }, "tvplay-servertest").start();
+            }
+        });
+    }
+
+    private void endTest(final android.app.Activity host, String original, boolean stopped) {
+        if (!testing) return;
+        testing = false;
+        if (testDialog != null) testDialog.dismiss();
+        // Back to the server the page was on (the TV never left it).
+        if (original != null) { currentServer = original; web.evaluateJavascript(clickServerJs(original), null); }
+        if (stopped || host.isFinishing()) return;
+        final List<String> ranked = new ArrayList<>(testResults.keySet());
+        java.util.Collections.sort(ranked, new java.util.Comparator<String>() {
+            @Override public int compare(String a, String b) { return Double.compare(testResults.get(b).score(), testResults.get(a).score()); }
+        });
+        String[] lines = new String[ranked.size()];
+        for (int k = 0; k < ranked.size(); k++) {
+            StreamProbe.Result r = testResults.get(ranked.get(k));
+            lines[k] = (k == 0 && r.ok ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
+        }
+        final String best = !ranked.isEmpty() && testResults.get(ranked.get(0)).ok ? ranked.get(0) : null;
+        android.app.AlertDialog.Builder b = Ui.dialog(host).setTitle(best == null ? "No server played" : "Best now: " + best)
+                .setItems(lines, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (testResults.get(ranked.get(w)).ok) chooseServer(ranked.get(w), true);
+                    }
+                })
+                .setNegativeButton("Close", null);
+        if (best != null) b.setPositiveButton("Use " + best, new android.content.DialogInterface.OnClickListener() {
+            @Override public void onClick(android.content.DialogInterface d, int w) { chooseServer(best, true); }
+        });
+        Ui.show(b);
     }
 
     /** Switches this page to another channel in place (no new screen). */
@@ -820,6 +1162,11 @@ public class TvBrowserActivity extends Activity {
         if (ytBar != null) ytBar.setVisibility(vid != null ? View.VISIBLE : View.GONE);
         if (vid != null) { showCastRow(false); return; }
         videosBtn.setVisibility(View.GONE);
+        if (srvBtn != null) {
+            boolean show = castMode && servers.size() >= 2 && !YouTubeCast.isYouTube(pageUrl);
+            srvBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) srvBtn.setText("🛰  " + (currentServer != null && currentServer.length() <= 10 ? currentServer : "Servers"));
+        }
         if (castMode && YouTubeCast.isYouTube(pageUrl)) {
             // On YouTube but not on a video yet.
             showCastRow(true);

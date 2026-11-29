@@ -37,6 +37,66 @@ public class BrowserActivity extends Activity {
     private EditText address;
     private TextView nowOn;
     private LinearLayout remoteBox, pagesBox;
+    private TextView toPage, targetRow;
+
+    private void updateTarget() {
+        if (targetRow == null) return;
+        String t = Prefs.channelTarget(this);
+        Chromecast.Device d = Prefs.channelTv(this);
+        targetRow.setText("Channels play on: " + ("cc".equals(t) && d != null ? "📡 Chromecast · " + d.name
+                : "screen".equals(t) ? "🖥 TV screen (cable, Wireless DeX or Miracast)" : "ask each time") + "  ›");
+    }
+
+    /**
+     * Where channels play: a Chromecast TV (picked from the list, remembered), the TV screen, or ask each time.
+     * [then] runs after a choice (e.g. the channel you tapped), or null.
+     */
+    void chooseTarget(final Runnable then) {
+        Chromecast.Device d = Prefs.channelTv(this);
+        String[] items = {
+                "📡  Chromecast TV…" + (d != null ? " (now: " + d.name + ")" : ""),
+                "🖥  TV screen: cable, Wireless DeX or Miracast",
+                "❔  Ask each time"};
+        Ui.show(Ui.dialog(this).setTitle("Channels play on")
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface di, int w) {
+                        if (w == 0) {
+                            CastUi.pickTv(BrowserActivity.this, new CastUi.TvPicked() {
+                                @Override public void picked(Chromecast.Device tv) {
+                                    Prefs.setChannelTarget(BrowserActivity.this, "cc", tv);
+                                    updateTarget();
+                                    if (then != null) then.run();
+                                }
+                            });
+                            return;
+                        }
+                        Prefs.setChannelTarget(BrowserActivity.this, w == 1 ? "screen" : "", null);
+                        updateTarget();
+                        if (then != null && w == 1) then.run();
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    /** TV Play's main screen. The page (and any cast) keeps playing. */
+    void goHome() {
+        startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
+    /** The page open on the phone (Chromecast pages), brought back as it was. */
+    void backToPage() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (b == null || b.isFinishing() || !b.onPhoneScreen()) { updateNav(); return; }
+        startActivity(new Intent(this, TvBrowserActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    private void updateNav() {
+        if (toPage == null) return;
+        TvBrowserActivity b = TvBrowserActivity.current();
+        toPage.setVisibility(b != null && !b.isFinishing() && b.onPhoneScreen() ? View.VISIBLE : View.GONE);
+    }
     private TextView desktopBtn, adBtn, adInfo, blockedBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
@@ -69,7 +129,21 @@ public class BrowserActivity extends Activity {
         scroll.addView(box);
         Ui.applyInsets(scroll, 0);
 
-        box.addView(Ui.text(this, "TV Browser", 24, Ui.TEXT, true));
+        // ← Home (TV Play's main screen)  ·  Back to the page →  (toggle between the menu and the page)
+        LinearLayout nav = Ui.hbox(this);
+        TextView home = Ui.navButton(this, "←  Home", new View.OnClickListener() {
+            @Override public void onClick(View v) { goHome(); }
+        });
+        home.setTag("nav:home");
+        nav.addView(home);
+        nav.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        toPage = Ui.navButton(this, "Back to the page  →", new View.OnClickListener() {
+            @Override public void onClick(View v) { backToPage(); }
+        });
+        toPage.setTag("nav:page");
+        nav.addView(toPage);
+        box.addView(nav, Ui.matchWrap(this, 0));
+        box.addView(Ui.text(this, "TV Browser", 24, Ui.TEXT, true), Ui.matchWrap(this, 12));
         TextView sub = Ui.text(this, "Put any web page on the TV. It keeps playing while you use other apps on the phone.", 14, Ui.SUB, false);
         sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         box.addView(sub);
@@ -122,6 +196,13 @@ public class BrowserActivity extends Activity {
 
         // Channels: your saved links as big tiles. One tap switches to it (and switches the TV, when casting).
         box.addView(Ui.section(this, "📺 Channels"));
+        targetRow = Ui.text(this, "", 14, Ui.FOCUS, false);
+        targetRow.setTag("ch:target");
+        targetRow.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 8));
+        targetRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { chooseTarget(null); }
+        });
+        box.addView(targetRow);
         pagesBox = Ui.vbox(this);
         pagesBox.setTag("ch:box");
         box.addView(pagesBox);
@@ -218,6 +299,8 @@ public class BrowserActivity extends Activity {
         super.onResume();
         Chromecast.addListener(castListener);
         GoogleHome.hintIfCasting(this); // once, if a cast started where the tip couldn't show
+        updateNav();
+        updateTarget();
         updateCast();
         renderPages();
         h.removeCallbacks(poll);
@@ -475,8 +558,8 @@ public class BrowserActivity extends Activity {
         watch.setTag("cc:watch");
         castBox.addView(watch, Ui.matchWrap(this, 10));
         LinearLayout r3 = Ui.hbox(this);
-        TextView vid = ccButton(r3, "🎞  Switch video", new Runnable() { @Override public void run() { switchVideo(); } }, true);
-        vid.setTag("cc:video");
+        TextView vid = ccButton(r3, "🛰  Switch server", new Runnable() { @Override public void run() { switchServer(); } }, true);
+        vid.setTag("cc:server");
         TextView sw = ccButton(r3, "📺  Switch TV", new Runnable() { @Override public void run() { switchTv(); } }, false);
         sw.setTag("cc:switch");
         castBox.addView(r3, Ui.matchWrap(this, 8));
@@ -561,6 +644,13 @@ public class BrowserActivity extends Activity {
         int h = s.indexOf('#');
         if (h >= 0) s = s.substring(0, h);
         return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    /** The page's server buttons (or, without any, the videos it loaded), to switch what the TV plays. */
+    private void switchServer() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        if (b != null && !b.isFinishing() && b.servers.size() >= 2) { b.serverMenu(this); return; }
+        switchVideo();
     }
 
     /** Another video or server from the page you cast from, to the same TV. */
@@ -1081,18 +1171,104 @@ public class BrowserActivity extends Activity {
      * one (Chromecast TVs), it opens on the phone straight away (no questions), in the page that's already open if
      * there is one. While casting, the TV switches to the channel's video as soon as the page plays it.
      */
-    void openChannel(String url) {
+    void openChannel(final String url) {
         if (url == null) return;
+        String target = Prefs.channelTarget(this);
+        Chromecast.Session s = TvBrowserActivity.pageCast();
+        if (target.isEmpty() && s == null && Displays.findTv(this) == null) {
+            // First time (or "ask each time"): where should it play? Then play it there.
+            askTarget(url);
+            return;
+        }
+        playChannel(url, target);
+    }
+
+    /** "Ask each time": this channel to which TV? */
+    private void askTarget(final String url) {
+        final Chromecast.Device d = Prefs.channelTv(this);
+        List<String> items = new ArrayList<>();
+        if (d != null) items.add("📡  Chromecast · " + d.name);
+        items.add("📡  Chromecast: choose a TV…");
+        items.add("🖥  TV screen (cable, Wireless DeX or Miracast)");
+        items.add("📱  Just open it on the phone");
+        Ui.show(Ui.dialog(this).setTitle("Play this channel on")
+                .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface di, int w) {
+                        int k = d != null ? w : w + 1;
+                        if (k == 0) { playChannelOn(url, d); return; }
+                        if (k == 1) {
+                            CastUi.pickTv(BrowserActivity.this, new CastUi.TvPicked() {
+                                @Override public void picked(Chromecast.Device tv) {
+                                    // Remembered as the channels' Chromecast TV (still asking each time unless you set it).
+                                    Prefs.sp(BrowserActivity.this).edit().putString("ch.cc.name", tv.name).putString("ch.cc.host", tv.host)
+                                            .putInt("ch.cc.port", tv.port).apply();
+                                    playChannelOn(url, tv);
+                                }
+                            });
+                            return;
+                        }
+                        playChannel(url, k == 2 ? "screen" : "phone");
+                    }
+                })
+                .setNeutralButton("Always…", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface di, int w) {
+                        chooseTarget(new Runnable() { @Override public void run() { openChannel(url); } });
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void playChannelOn(String url, Chromecast.Device tv) {
+        openOnPhone(url, tv);
+    }
+
+    /**
+     * Plays a channel with nothing in the way. "screen": the page goes to the TV screen (cable, Wireless DeX or
+     * Miracast). "cc": it opens on the phone and its video goes to the channels' Chromecast TV by itself. While a
+     * cast is on, the TV switches to the channel's video (same TV). Otherwise it opens on the phone.
+     */
+    void playChannel(String url, String target) {
         address.setText(url);
         Prefs.setLastUrl(this, url);
-        if (Displays.findTv(this) != null) { show(url); return; }
+        Display tv = Displays.findTv(this);
+        if ("screen".equals(target) || tv != null && !"cc".equals(target) && TvBrowserActivity.pageCast() == null) {
+            if (tv != null) { show(url); renderSoon(); return; }
+            if ("screen".equals(target)) {
+                Ui.show(Ui.dialog(this).setTitle("TV screen not connected")
+                        .setMessage("Channels are set to play on the TV screen, but no cable, Wireless DeX or Miracast screen is connected.")
+                        .setPositiveButton("Wireless DeX help", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) { Cast.open(BrowserActivity.this); }
+                        })
+                        .setNeutralButton("Change", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) { chooseTarget(null); }
+                        })
+                        .setNegativeButton("Open on phone", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int w) { openOnPhone(Prefs.lastUrl(BrowserActivity.this), null); }
+                        }));
+                return;
+            }
+        }
+        openOnPhone(url, "cc".equals(target) ? Prefs.channelTv(this) : null);
+    }
+
+    /** The channel's page on the phone; [autoTv] (if any) gets its video by itself when nothing is casting yet. */
+    private void openOnPhone(String url, Chromecast.Device autoTv) {
+        if (autoTv != null && !"cc".equals(Prefs.channelTarget(this))) {
+            // Ask-each-time pick: cast there just this once.
+            Prefs.sp(this).edit().putString("ch.cc.name", autoTv.name).putString("ch.cc.host", autoTv.host).putInt("ch.cc.port", autoTv.port).apply();
+        }
         startActivity(new Intent(this, TvBrowserActivity.class)
                 .putExtra(TvBrowserActivity.EXTRA_URL, url)
                 .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
                 .putExtra(TvBrowserActivity.EXTRA_CAST, true)
                 .putExtra(TvBrowserActivity.EXTRA_CHANNEL, true)
+                .putExtra(TvBrowserActivity.EXTRA_AUTOCAST, autoTv != null)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        h.postDelayed(new Runnable() { @Override public void run() { renderPages(); } }, 600);
+        renderSoon();
+    }
+
+    private void renderSoon() {
+        h.postDelayed(new Runnable() { @Override public void run() { renderPages(); updateNav(); } }, 600);
     }
 
     private void channelMenu(final String[] p, final int number, final int count) {

@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.5.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.5.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.6.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.6.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -65,6 +65,15 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   one tap from the browser remote or the 📺 button on the page. Without a TV screen the channel opens on the phone
   straight away; while casting, the TV switches to the channel's video by itself once the page plays it (same
   connection). Hold a channel to rename, reorder, copy or remove it. Up to 50.
+  **Channels play on** (under the Channels heading): a Chromecast TV you pick, the TV screen (cable, Wireless DeX or
+  Miracast), or ask each time. Set to a Chromecast TV, tapping a channel opens it, tries to start its video, and
+  casts it to that TV by itself.
+- **Servers:** on pages with server buttons ("Server 1", "Mirror 2"…), **🛰** switches server with one tap and the
+  TV follows. **⚡ Test which server is best now** tries each server (muted; the TV keeps playing) and ranks them by
+  whether they keep up with the stream's quality and how fast they start; **Use** picks one. **📌** makes a channel
+  always start on a server, for when the usual one goes down.
+- **Getting around:** the blue **←** on a page goes to the TV Browser menu (the page keeps playing); the menu has
+  **← Home** for TV Play's main screen and **Back to the page →**.
 - **Copy and paste links on the page:** hold a link to copy, open or share it (holding text still selects it). The
   🔗 button copies or shares the page's own link, or goes to a link you copied (words around it are fine).
 - **Back to the page:** tap the cast's title in the browser remote to reopen the page the video came from (or the
@@ -109,7 +118,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-85 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+91 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

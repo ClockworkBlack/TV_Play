@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.5)
+## Review against OWASP MASVS v2.1 (TV Play 3.6)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,17 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.6
+
+- **Channels cast by themselves** only to the Chromecast TV you picked for channels (kept with the other Cast
+  settings, cleared by "Clear data → Chromecast"), only for a channel you just tapped, once, within two minutes.
+- **Starting the video by itself:** TV Play starts a page's video element, or taps the middle of the biggest player
+  frame, up to three times. These taps aren't counted as yours, so the pop-up and redirect blockers still apply.
+- **Servers:** server buttons are found by their text in the page (at most 12) and clicked by the page's own handler;
+  a channel's chosen server is stored with the channel list (cleared with it).
+- **Server tester:** downloads each server's playlist and one piece of video (at most 4 MB per server) over https
+  only, with the site page's headers, with short timeouts. Nothing is kept. While it runs the TV isn't switched.
 
 ### Changed in 3.5
 

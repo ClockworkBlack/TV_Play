@@ -92,17 +92,31 @@ public class ChannelTest {
         View ch1 = root.findViewWithTag("ch:1");
         assertNotNull("tile shows", ch1);
 
-        // No TV screen (Chromecast TV): one tap opens it on the phone, no questions, ready to follow the cast.
-        android.app.Dialog before = ShadowDialog.getLatestDialog();
+        // First tap, nothing set yet: where should it play?
         ch1.performClick();
-        assertSame("no dialog in the way", before, ShadowDialog.getLatestDialog());
+        AlertDialog ask = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals("Play this channel on", shadowOf(ask).getTitle().toString());
+        assertEquals(3, ask.getListView().getAdapter().getCount()); // choose a Chromecast TV, TV screen, phone
+        shadowOf(ask).clickOnItem(2); // just open it on the phone
         Intent i = shadowOf(r).getNextStartedActivity();
+        assertFalse("nothing to cast to", i.getBooleanExtra(TvBrowserActivity.EXTRA_AUTOCAST, true));
+
+        // Set to a Chromecast TV: one tap opens it with no questions and casts it by itself.
+        Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", 8009, null));
+        rc.pause().resume();
+        assertTrue(((TextView) root.findViewWithTag("ch:target")).getText().toString().contains("Den TV"));
+        android.app.Dialog before = ShadowDialog.getLatestDialog();
+        root.findViewWithTag("ch:1").performClick();
+        assertSame("no dialog in the way", before, ShadowDialog.getLatestDialog());
+        i = shadowOf(r).getNextStartedActivity();
+        assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_AUTOCAST, false));
         assertEquals(TvBrowserActivity.class.getName(), i.getComponent().getClassName());
         assertEquals("https://streams.example/watch/1", i.getStringExtra(TvBrowserActivity.EXTRA_URL));
         assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_CHANNEL, false));
         assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_CAST, false));
 
         // Hold a tile: rename, move, copy, remove.
+        ch1 = root.findViewWithTag("ch:1");
         ch1.performLongClick();
         AlertDialog m = (AlertDialog) ShadowDialog.getLatestDialog();
         assertTrue(m.getListView().getAdapter().getItem(5).toString().contains("Remove"));

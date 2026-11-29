@@ -181,6 +181,35 @@ final class Prefs {
         return l.get(((at + by) % l.size() + l.size()) % l.size());
     }
 
+    /** Where a channel plays when you tap it: "" ask, "cc" a Chromecast TV, "screen" the TV screen (cable/DeX/Miracast). */
+    static String channelTarget(Context c) { return sp(c).getString("ch.target", ""); }
+
+    static void setChannelTarget(Context c, String target, Chromecast.Device d) {
+        SharedPreferences.Editor e = sp(c).edit().putString("ch.target", target);
+        if (d != null) e.putString("ch.cc.name", d.name).putString("ch.cc.host", d.host).putInt("ch.cc.port", d.port);
+        e.apply();
+    }
+
+    /** The Chromecast TV channels cast to, or null. */
+    static Chromecast.Device channelTv(Context c) {
+        String host = sp(c).getString("ch.cc.host", null);
+        if (host == null) return null;
+        return new Chromecast.Device(sp(c).getString("ch.cc.name", "your TV"), host, sp(c).getInt("ch.cc.port", 8009), null);
+    }
+
+    /** The server you chose for a channel (e.g. "Server 2"), or null for the page's default. */
+    static String channelServer(Context c, String url) {
+        try { return new JSONObject(sp(c).getString("ch.srv", "{}")).optString(url, null); } catch (JSONException e) { return null; }
+    }
+
+    static void setChannelServer(Context c, String url, String server) {
+        try {
+            JSONObject o = new JSONObject(sp(c).getString("ch.srv", "{}"));
+            if (server == null) o.remove(url); else o.put(url, server.length() > 40 ? server.substring(0, 40) : server);
+            sp(c).edit().putString("ch.srv", o.toString()).apply();
+        } catch (JSONException ignored) {}
+    }
+
     private static void writePages(Context c, List<String[]> l) {
         JSONArray a = new JSONArray();
         for (String[] p : l) {

@@ -41,6 +41,24 @@ final class Ui {
     /** Bigger text and touch targets when this screen is on the TV. */
     static float scale = 1f;
 
+    /** Back/navigation buttons: a blue arrow with a darker blue outline. */
+    static final int NAV_BLUE = 0xFF4C8DFF, NAV_OUTLINE = 0xFF173A80;
+
+    static TextView navButton(Context c, String label, View.OnClickListener l) {
+        TextView t = new TextView(c);
+        t.setText(label);
+        t.setTextColor(NAV_BLUE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setTextSize(16);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setPadding(dp(c, 14), dp(c, 10), dp(c, 14), dp(c, 10));
+        t.setBackground(round(c, 0xE6161B22, 22, NAV_OUTLINE, 2.5f));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setOnClickListener(l);
+        return t;
+    }
+
     static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                 c.getResources().getDisplayMetrics()) * scale);

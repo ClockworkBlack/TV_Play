@@ -175,7 +175,17 @@ public class WatchActivity extends Activity {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (showing != null) pip();
+        // Android 12+ shrinks it smoothly by itself (auto-enter); Android 11 needs asking here.
+        if (showing != null && android.os.Build.VERSION.SDK_INT < 31) pip();
+    }
+
+    /** Android 12+: shrink to the small window smoothly when you leave, while something is showing. */
+    private void updatePipParams() {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        try {
+            setPictureInPictureParams(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9))
+                    .setAutoEnterEnabled(showing != null).setSeamlessResizeEnabled(true).build());
+        } catch (IllegalStateException | IllegalArgumentException ignored) {}
     }
 
     private void pip() {
@@ -491,6 +501,7 @@ public class WatchActivity extends Activity {
     // ------------------------------------------------------------------ following the TV
 
     void syncNow() {
+        updatePipParams();
         final Chromecast.Session s = Chromecast.session();
         if (s == null || s.isClosed() || showing == null) return;
         final boolean tvPlaying = "PLAYING".equals(s.state.playerState) || "BUFFERING".equals(s.state.playerState);

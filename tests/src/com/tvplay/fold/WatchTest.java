@@ -236,4 +236,28 @@ public class WatchTest {
         again.pause().stop().destroy();
         rc.pause().stop().destroy();
     }
+
+    @Test public void showOnTv_withoutATvScreen_opensThePageOnThePhone() {
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        assertNull("no TV screen in this test", Displays.findTv(r));
+        android.widget.EditText e = (android.widget.EditText) SmokeTest.findType(r.getWindow().getDecorView(), android.widget.EditText.class);
+        e.setText("streams.example/home");
+        r.getWindow().getDecorView().findViewWithTag("browser:show").performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(d.isShowing());
+        assertEquals("No TV screen connected", shadowOf(d).getTitle().toString());
+        assertEquals("Open the page", d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).getText().toString());
+        assertNull("nothing opened before you choose", shadowOf(r).getNextStartedActivity());
+        d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        Intent i = shadowOf(r).getNextStartedActivity();
+        assertNotNull("the page opens", i);
+        assertEquals(TvBrowserActivity.class.getName(), i.getComponent().getClassName());
+        assertEquals("https://streams.example/home", i.getStringExtra(TvBrowserActivity.EXTRA_URL));
+        assertTrue(i.getBooleanExtra(TvBrowserActivity.EXTRA_ON_PHONE, false));
+        assertTrue("with the Chromecast bar", i.getBooleanExtra(TvBrowserActivity.EXTRA_CAST, false));
+        rc.pause().stop().destroy();
+    }
 }

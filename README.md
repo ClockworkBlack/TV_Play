@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-3.1.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.1.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-3.2.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-3.2.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -55,6 +55,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   picture-in-picture window when you leave. The phone streams its own copy (so it uses data and battery while open);
   the TV keeps playing whatever you do, and closing it never stops the TV. Works for page videos (HLS, MP4, WebM) and
   YouTube casts; DASH-only streams can't play on the phone's built-in player, which it says.
+- **Show on TV without a TV screen** (a TV with only Chromecast): the page opens on the phone with the blue
+  Chromecast bar, so its video goes to the TV in one more tap. Wireless DeX help is one tap away.
 - **Back to the page:** tap the cast's title in the browser remote to reopen the page the video came from (or the
   YouTube video's page) on the phone. The TV keeps playing untouched, and the phone's copy of the video stays muted.
 - **Wireless DeX:** with a Miracast TV, works like the cable. Explains why Smart View screen mirroring can't keep things
@@ -97,7 +99,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-77 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+78 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

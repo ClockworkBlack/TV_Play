@@ -98,6 +98,7 @@ public class BrowserActivity extends Activity {
         TextView go = Ui.button(this, "📺  Show on TV", Ui.PRIMARY, new View.OnClickListener() {
             @Override public void onClick(View v) { showTyped(); }
         });
+        go.setTag("browser:show");
         TextView paste = Ui.button(this, "📋  Paste link", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { paste(); }
         });
@@ -654,7 +655,7 @@ public class BrowserActivity extends Activity {
     private void show(final String url) {
         Display tv = Displays.findTv(this);
         if (tv == null) {
-            if (Displays.mirroring(this)) mirrorChoice(url); else Cast.open(this);
+            if (Displays.mirroring(this)) mirrorChoice(url); else noTvChoice(url);
             return;
         }
         Prefs.setLastUrl(this, url);
@@ -672,6 +673,28 @@ public class BrowserActivity extends Activity {
         if (r == GameLauncher.ON_TV) Ui.toast(this, "On the TV. Use the remote below, or press Home and use other apps.");
         else mirrorChoice(url);
         h.postDelayed(new Runnable() { @Override public void run() { updateStatus(); } }, 800);
+    }
+
+    /**
+     * No TV screen (no cable, no Wireless DeX), e.g. a TV with only Chromecast: open the page anyway, on the phone,
+     * where its video goes to the TV with the blue Chromecast bar. Wireless DeX help is one tap away.
+     */
+    private void noTvChoice(final String url) {
+        Ui.show(Ui.dialog(this).setTitle("No TV screen connected")
+                .setMessage("The TV isn't connected as a screen (cable or Wireless DeX), so the page opens here on the phone.\n\n"
+                        + "With a Chromecast TV: start the video on the page (tap ▶), then tap the blue “Chromecast: send this video "
+                        + "to the TV” bar. The TV plays it by itself and your phone is free.\n\n"
+                        + "For the whole page on the TV, connect the cable or Wireless DeX (Miracast TVs).")
+                .setPositiveButton("Open the page", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        address.setText(url);
+                        chromecast();
+                    }
+                })
+                .setNeutralButton("Wireless DeX help", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { Cast.open(BrowserActivity.this); }
+                })
+                .setNegativeButton("Cancel", null));
     }
 
     /** Mirroring (Smart View) can't keep a page on the TV while the phone does other things. Say so, offer the options. */

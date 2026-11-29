@@ -10,206 +10,738 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Measures how well a video stream would play right now, the way a player loads it: the playlist, then (for HLS)
- * the best-quality variant, then one recent piece of video. From that: how long it takes to start, how fast the
- * server sends, and whether that's comfortably faster than the stream needs.
+ * Measures a video stream the way a player loads it, to pick the server that plays best on the TV:
  *
- * Only https; at most a few MB per test; nothing is kept.
+ * - Can the TV get it? Asked like a Chromecast's player asks (its own identity and Origin, no page Referer), with the
+ *   permission header its player needs (CORS) checked on the playlist and the video pieces. Encryption key fetched too.
+ * - Quality: the best quality level's resolution, frame rate, codecs and bitrate; the piece format (TS, fMP4, AAC).
+ * - Steadiness: several recent pieces timed one by one (time to first byte, speed, how much faster than real time),
+ *   the live playlist checked to keep moving, and (from the tester) a second look a little later.
+ *
+ * Only https; at most a few MB per look; nothing is kept but the result.
  */
 final class StreamProbe {
     private StreamProbe() {}
 
     static final int CONNECT_MS = 4000, READ_MS = 5000;
-    /** A speed reading needs a few seconds of data at most; stop downloading after this. */
+    /** A speed reading needs a few seconds of data at most; stop downloading a piece after this. */
     static final long SEGMENT_TIME_MS = 3000;
+    /** Pieces timed per look; a look gives up sampling after BUDGET_MS. */
+    static final int SAMPLES = 3;
+    static final long BUDGET_MS = 25000;
+    /** How long to wait before checking that a live playlist moved on (its piece length, within these bounds). */
+    static volatile long REFRESH_MIN_MS = 1000, REFRESH_MAX_MS = 6000; // tests shorten these
     /** Tests only: let a local plain-http fake server be measured. */
     static volatile boolean testAllowHttp;
+    /** Where the TV's media player runs (its requests carry this Origin; the stream must allow it, CORS). */
+    static final String TV_ORIGIN = "https://www.gstatic.com";
 
     static boolean secure(String url) { return url != null && (url.startsWith("https://") || testAllowHttp && url.startsWith("http://127.0.0.1")); }
     static final int MAX_PLAYLIST = 512 * 1024, MAX_SEGMENT = 2 * 1024 * 1024;
 
+    // ------------------------------------------------------------------ results
+
+    /** One video piece downloaded. */
+    static final class Sample {
+        boolean ok;
+        String error;
+        long ttfbMs, ms, bytes, length;
+        double segSeconds, mbps;
+        boolean complete;
+
+        /** How long the whole piece takes, ms (estimated from its size when the download was cut short). */
+        double fullMs() {
+            if (complete || length <= 0 || bytes <= 0) return ms;
+            return ms * (double) length / bytes;
+        }
+
+        /** Download time divided by play time: below 1 keeps up; the lower the safer. 0 if unknown. */
+        double realtime() { return segSeconds > 0 ? fullMs() / 1000.0 / segSeconds : 0; }
+    }
+
     static final class Result {
         boolean ok;
         String error;
-        /** Time until the first video bytes arrived (playlist + variant + segment start), ms. */
+        /** Time until the first video bytes arrived (playlist + quality level + first piece), ms. */
         long startMs;
-        /** How fast the video piece downloaded, megabits per second. */
-        double mbps;
+        /** Download speed of the pieces, megabits per second: average, slowest, fastest. */
+        double mbps, minMbps, maxMbps;
         /** What the stream needs, megabits per second (0 if unknown). */
         double needMbps;
-        /** The server answers a request like a Chromecast's (no page Referer/Origin): it can play on the TV. */
+        /** The server answers a request like a Chromecast's (its identity, no page Referer). */
         boolean tvOk;
         /** Why the TV-style request was refused, when only the browser-style one worked. */
         String tvError;
+        /** The CORS permission the TV's player got (the Access-Control-Allow-Origin answer; "none" if missing). */
+        String cors;
+        boolean corsChecked, corsOk;
+        /** Piece format: ts, fmp4, aac, mp4, webm, dash; null if unknown. */
+        String format;
+        /** Encryption (AES-128, SAMPLE-AES…), null if none; why the TV couldn't get the key, if so. */
+        String encryption, keyError;
+        int width, height, variants;
+        double fps;
+        String codecs;
+        boolean live, refreshChecked, advancing;
+        double targetDuration;
+        final List<Sample> samples = new ArrayList<>();
+        int looks = 1;
+        /** What happened on this TV before with this stream's server: played / refused, how often. */
+        int tvPlayed, tvFailed;
+        // For a second look.
+        String mediaUrl;
+        Map<String, String> headers;
+        long lastSequence = -1;
+        String lastUri;
+        boolean tvStyle;
+
+        int failures() { int n = 0; for (Sample s : samples) if (!s.ok) n++; return n; }
+
+        int okSamples() { int n = 0; for (Sample s : samples) if (s.ok) n++; return n; }
+
+        /** Speed of the slowest piece (or the only reading, for results made by hand). */
+        double slowest() { return okSamples() == 0 ? mbps : minMbps; }
 
         /** Download speed divided by what the stream needs (0 if unknown). */
         double headroom() { return needMbps > 0 ? mbps / needMbps : 0; }
 
-        /** Higher is better: a stream that keeps up beats one that starts fast, then the faster start wins. */
-        double score() {
-            if (!ok) return -1;
-            double keepUp = needMbps > 0 ? Math.min(headroom(), 4) : Math.min(mbps / 5, 4);
-            return keepUp * 10 - startMs / 1000.0 + (tvOk ? 100 : 0); // the TV can play it: always ahead
+        /** The slowest piece's speed divided by what the stream needs (0 if unknown). */
+        double minHeadroom() { return needMbps > 0 ? slowest() / needMbps : 0; }
+
+        /** How much the pieces' speeds vary: standard deviation / average (0 = perfectly even). */
+        double variation() {
+            List<Double> v = new ArrayList<>();
+            for (Sample s : samples) if (s.ok) v.add(s.mbps);
+            if (v.size() < 2) return 0;
+            double avg = 0;
+            for (double x : v) avg += x;
+            avg /= v.size();
+            if (avg <= 0) return 0;
+            double var = 0;
+            for (double x : v) var += (x - avg) * (x - avg);
+            return Math.sqrt(var / v.size()) / avg;
         }
 
+        /** The worst piece's download time / play time (below 1 keeps up). 0 if unknown. */
+        double worstRealtime() {
+            double w = 0;
+            for (Sample s : samples) if (s.ok) w = Math.max(w, s.realtime());
+            return w;
+        }
+
+        /** Every piece arrived, the slowest still comfortably faster than needed, and a live playlist kept moving. */
+        boolean steady() {
+            if (!ok || failures() > 0) return false;
+            double rt = worstRealtime();
+            boolean fastEnough = needMbps > 0 ? minHeadroom() >= 1.5 : rt > 0 ? rt <= 0.67 : slowest() >= 3;
+            return fastEnough && (!live || !refreshChecked || advancing);
+        }
+
+        boolean drm() { return encryption != null && !encryption.equals("NONE") && !encryption.equals("AES-128"); }
+
+        /** The TV can play it: TV-style requests answered, its player allowed (CORS), the key reachable, no DRM. */
+        boolean playsOnTv() { return ok && tvOk && (!corsChecked || corsOk) && keyError == null && !drm(); }
+
+        /** 0-110: picture quality from the resolution (or the bitrate), plus smooth motion (50/60 fps). */
+        int qualityPoints() {
+            int q;
+            if (height >= 2160) q = 100;
+            else if (height >= 1440) q = 90;
+            else if (height >= 1080) q = 80;
+            else if (height >= 720) q = 60;
+            else if (height >= 540) q = 45;
+            else if (height >= 480) q = 35;
+            else if (height >= 360) q = 20;
+            else if (height > 0) q = 10;
+            else if (needMbps >= 6) q = 70;
+            else if (needMbps >= 3) q = 55;
+            else if (needMbps >= 1.5) q = 40;
+            else q = 30;
+            return q + (fps >= 49 ? 10 : 0);
+        }
+
+        /** 0-100: how steadily it arrives (slowest piece's margin, even speeds, no failures, live playlist moving). */
+        int consistency() {
+            if (!ok) return 0;
+            double margin = needMbps > 0 ? minHeadroom() : worstRealtime() > 0 ? 1 / worstRealtime() : slowest() / 3;
+            double c = Math.min(margin / 3.0, 1.0) * 60;            // 3x faster than needed, even at its slowest: full marks
+            c += (1 - Math.min(variation(), 1.0)) * 25;              // even speeds
+            if (!live || !refreshChecked || advancing) c += 15;      // a live stream that keeps going
+            c -= failures() * 20;
+            return (int) Math.max(0, Math.min(100, Math.round(c)));
+        }
+
+        /**
+         * Higher is better. Plays on the TV comes first, then a steady stream, then picture quality, then steadiness,
+         * then a quick start; what this TV did with the stream's server before counts too.
+         */
+        double score() {
+            if (!ok) return -1;
+            double s = 0;
+            if (tvOk) s += 1000;
+            if (tvOk && (!corsChecked || corsOk)) s += 400;
+            if (keyError != null || drm()) s -= 600;
+            if (steady()) s += 300;
+            s += qualityPoints();
+            s += consistency();
+            s -= Math.min(startMs, 10000) / 1000.0 * 5;
+            s += Math.min(tvPlayed, 3) * 60;
+            if (tvFailed > tvPlayed) s -= 500; else s -= tvFailed * 40;
+            return s;
+        }
+
+        /** "720p60", "1080p", or "~3.4 Mbps" when the resolution isn't given. */
+        String quality() {
+            if (height > 0) return height + "p" + (fps >= 49 ? String.valueOf(Math.round(fps)) : "");
+            if (needMbps > 0) return String.format(Locale.US, "~%.1f Mbps", needMbps);
+            return "quality unknown";
+        }
+
+        String tvLine() {
+            if (!tvOk) return "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ")";
+            if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
+            if (drm()) return "⚠ protected (" + encryption + "): won't play on the TV";
+            if (corsChecked && !corsOk) return "📺? may not play on the TV (its player isn't allowed: CORS " + cors + ")";
+            return "📺 plays on the TV";
+        }
+
+        String steadiness() {
+            if (needMbps > 0) {
+                double h = minHeadroom();
+                String verdict = h >= 1.5 ? "✓ smooth" : h >= 1.0 ? "· may buffer" : "✗ too slow";
+                return (steady() ? "steady " : failures() > 0 ? "unsteady " : "") + verdict
+                        + String.format(Locale.US, " (slowest piece %.1f× what it needs)", h);
+            }
+            double rt = worstRealtime();
+            if (rt > 0) return (steady() ? "steady ✓ smooth" : rt <= 1 ? "· may buffer" : "✗ too slow")
+                    + String.format(Locale.US, " (slowest piece in %.0f%% of its play time)", rt * 100);
+            return steady() ? "steady" : failures() > 0 ? "unsteady" : "";
+        }
+
+        /** For the results list: what matters, in a few lines. */
         String summary() {
             if (!ok) return "✗ " + (error == null ? "didn't play" : error);
-            String s = (tvOk ? "📺 plays on the TV · " : "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ") · ")
-                    + String.format(Locale.US, "starts in %.1f s · %.1f Mbps", startMs / 1000.0, mbps);
-            if (needMbps > 0) {
-                double h = headroom();
-                s += String.format(Locale.US, " for a %.1f Mbps stream", needMbps)
-                        + (h >= 1.5 ? " ✓ smooth" : h >= 1.0 ? " · may buffer" : " ✗ too slow");
+            StringBuilder b = new StringBuilder(tvLine());
+            b.append("\n").append(quality());
+            if (needMbps > 0 && height > 0) b.append(String.format(Locale.US, " · %.1f Mbps", needMbps));
+            String st = steadiness();
+            if (!st.isEmpty()) b.append(" · ").append(st);
+            b.append(String.format(Locale.US, "\nstarts in %.1f s · %.1f Mbps", startMs / 1000.0, mbps));
+            if (okSamples() > 1) b.append(String.format(Locale.US, " (%.0f–%.0f)", slowest(), maxMbps));
+            if (needMbps > 0 && height <= 0) b.append(String.format(Locale.US, " for a %.1f Mbps stream", needMbps));
+            if (live && refreshChecked && !advancing) b.append(" · ⚠ live playlist stalled");
+            if (tvPlayed > 0 || tvFailed > 0) b.append(" · on your TV before: ").append(history());
+            return b.toString();
+        }
+
+        String history() {
+            return (tvPlayed > 0 ? "played " + tvPlayed + "×" : "") + (tvPlayed > 0 && tvFailed > 0 ? ", " : "")
+                    + (tvFailed > 0 ? "refused " + tvFailed + "×" : "");
+        }
+
+        /** Everything measured, for the log. */
+        String details() {
+            if (!ok) return "✗ " + (error == null ? "didn't play" : error);
+            StringBuilder b = new StringBuilder(tvLine());
+            if (corsChecked) b.append(" · CORS ").append(cors);
+            b.append(" · ").append(quality());
+            if (codecs != null) b.append(" ").append(codecs);
+            if (variants > 0) b.append(" · ").append(variants).append(" quality level").append(variants == 1 ? "" : "s");
+            if (format != null) b.append(" · ").append(format);
+            if (encryption != null) b.append(" · ").append(encryption).append(keyError == null ? " key ok" : " key: " + keyError);
+            if (live) {
+                b.append(String.format(Locale.US, " · live, %.0f s pieces", targetDuration));
+                if (refreshChecked) b.append(advancing ? ", playlist moving" : ", playlist STALLED");
+            } else if (format != null && !format.equals("mp4") && !format.equals("webm")) {
+                b.append(" · on demand");
             }
-            return s;
+            b.append(String.format(Locale.US, " · starts %.1f s", startMs / 1000.0));
+            b.append(String.format(Locale.US, " · speed %.1f/%.1f/%.1f Mbps (slowest/avg/fastest) over %d piece%s in %d look%s, ±%.0f%%",
+                    slowest(), mbps, maxMbps, okSamples(), okSamples() == 1 ? "" : "s", looks, looks == 1 ? "" : "s", variation() * 100));
+            long ttfbMax = 0;
+            for (Sample s : samples) if (s.ok) ttfbMax = Math.max(ttfbMax, s.ttfbMs);
+            b.append(" · first byte ≤").append(ttfbMax).append(" ms");
+            if (failures() > 0) b.append(" · ").append(failures()).append(" piece").append(failures() == 1 ? "" : "s").append(" failed");
+            if (needMbps > 0) b.append(String.format(Locale.US, " · needs %.1f Mbps, slowest %.1f×", needMbps, minHeadroom()));
+            if (worstRealtime() > 0) b.append(String.format(Locale.US, " · worst piece %.0f%% of play time", worstRealtime() * 100));
+            b.append(steady() ? " · steady" : " · not steady");
+            if (tvPlayed > 0 || tvFailed > 0) b.append(" · TV before: ").append(history());
+            b.append(String.format(Locale.US, " · quality %d, steadiness %d, score %.0f", qualityPoints(), consistency(), score()));
+            return b.toString();
+        }
+
+        /** Recomputes the speed figures from the pieces. */
+        void stats() {
+            double sum = 0, min = Double.MAX_VALUE, max = 0;
+            int n = 0;
+            for (Sample s : samples) {
+                if (!s.ok) continue;
+                sum += s.mbps;
+                min = Math.min(min, s.mbps);
+                max = Math.max(max, s.mbps);
+                n++;
+            }
+            if (n > 0) { mbps = sum / n; minMbps = min; maxMbps = max; }
+        }
+
+        void noteCors(Fetched f) {
+            String a = f.acao;
+            boolean good = a != null && (a.trim().equals("*") || a.trim().equalsIgnoreCase(TV_ORIGIN));
+            if (!corsChecked) { corsChecked = true; corsOk = good; cors = a == null ? "none" : a.trim(); }
+            else if (!good) { corsOk = false; cors = a == null ? "none" : a.trim(); }
         }
     }
 
     static final class Fetched {
         byte[] body;
-        long firstByteMs, totalMs;
+        long firstByteMs, totalMs, length = -1;
         boolean complete;
-        String finalUrl;
+        String finalUrl, acao, contentType;
     }
 
     /**
-     * What a Chromecast sends: no Referer or Origin from the site's page (the TV's own player fetches the video).
-     * Servers that need the page's headers refuse the TV.
+     * What a Chromecast sends: its own identity and the Origin of its media player, no Referer from the site's page
+     * (the TV's own player fetches the video). Servers that need the page's headers refuse the TV.
      */
     static Map<String, String> tvHeaders() {
         Map<String, String> m = new java.util.HashMap<>();
         m.put("User-Agent", "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 CrKey/1.56.500000");
         m.put("Accept", "*/*");
+        m.put("Origin", TV_ORIGIN);
         return m;
     }
+
+    // ------------------------------------------------------------------ measuring
 
     /**
      * Measures [url] as the TV would ask for it; if the server refuses that, as the page's player asked for it
      * ([browserHeaders], the request headers the page really sent), so you know it works only in the browser.
      */
     static Result measureForTv(String url, Map<String, String> browserHeaders) {
-        Result tv = measure(url, tvHeaders());
+        Result tv = measure(url, tvHeaders(), true);
         if (tv.ok) { tv.tvOk = true; return tv; }
         if (browserHeaders == null || browserHeaders.isEmpty()) return tv;
-        Result br = measure(url, browserHeaders);
+        Result br = measure(url, browserHeaders, false);
         if (!br.ok) return tv.error != null && tv.error.equals(br.error) ? tv : br;
         br.tvOk = false;
         br.tvError = tv.error;
         return br;
     }
 
-    /**
-     * Quick check before sending a video to the TV: can a TV-style request get its playlist? Null if yes (or if it
-     * can't tell, e.g. no network), else why not ("server said 403").
-     */
-    static String tvRefuses(String url) {
-        if (!secure(url)) return null;
-        try {
-            Fetched f = fetch(url, tvHeaders(), 64 * 1024, false);
-            return f.body.length == 0 ? "empty answer" : null;
-        } catch (IOException e) {
-            String m = e.getMessage();
-            return m != null && m.startsWith("HTTP 4") ? "server said " + m.substring(5) : null;
-        }
-    }
+    /** Tests [url] (HLS, DASH or a plain video file), sending [headers]. Blocking. */
+    static Result measure(String url, Map<String, String> headers) { return measure(url, headers, false); }
 
-    /** Tests [url] (HLS or a plain video file), sending [headers]. Blocking. */
-    static Result measure(String url, Map<String, String> headers) {
+    static Result measure(String url, Map<String, String> headers, boolean tvStyle) {
         Result r = new Result();
+        r.headers = headers;
+        r.tvStyle = tvStyle;
         long t0 = System.nanoTime();
         try {
             if (!secure(url)) throw new IOException("not a secure (https) address");
             Fetched f = fetch(url, headers, MAX_PLAYLIST, false);
-            String text = new String(f.body, StandardCharsets.UTF_8);
-            String segUrl;
-            double segSeconds = 0;
+            String text = text(f.body);
             if (text.startsWith("#EXTM3U")) {
-                Variant v = bestVariant(text, url);
-                if (v != null) {
+                if (tvStyle) r.noteCors(f);
+                String mediaUrl = url;
+                List<Variant> vs = variants(text, url);
+                if (!vs.isEmpty()) {
+                    Variant v = best(vs);
+                    r.variants = vs.size();
                     r.needMbps = v.bandwidth / 1e6;
+                    r.width = v.width;
+                    r.height = v.height;
+                    r.fps = v.fps;
+                    r.codecs = v.codecs;
                     f = fetch(v.url, headers, MAX_PLAYLIST, false);
-                    text = new String(f.body, StandardCharsets.UTF_8);
-                    url = v.url;
+                    if (tvStyle) r.noteCors(f);
+                    text = text(f.body);
+                    mediaUrl = v.url;
                 }
-                Segment s = pickSegment(text, url);
-                if (s == null) throw new IOException("empty playlist");
-                segUrl = s.url;
-                segSeconds = s.seconds;
-            } else {
-                // A plain video file: measure its first few MB directly.
+                r.mediaUrl = mediaUrl;
+                Media m = media(text, mediaUrl);
+                long mediaAt = System.nanoTime();
+                if (m.segments.isEmpty()) throw new IOException("empty playlist");
+                r.live = !m.ended;
+                r.targetDuration = m.targetDuration;
+                r.encryption = m.keyMethod;
+                r.lastSequence = m.mediaSequence;
+                r.lastUri = m.segments.get(m.segments.size() - 1).url;
+                if (m.mapUri != null) r.format = "fmp4";
+                if ("AES-128".equals(m.keyMethod) && m.keyUri != null) {
+                    try {
+                        Fetched k = fetch(m.keyUri, headers, 4096, false);
+                        if (tvStyle) r.noteCors(k);
+                        if (k.body.length != 16) r.keyError = "odd key (" + k.body.length + " bytes)";
+                    } catch (IOException e) {
+                        r.keyError = why(e);
+                    }
+                }
+                List<Segment> pick = pickSegments(m, SAMPLES);
+                long before = (System.nanoTime() - t0) / 1_000_000;
+                for (Segment s : pick) {
+                    if ((System.nanoTime() - t0) / 1_000_000 > BUDGET_MS) break;
+                    Sample sm = sample(s, headers, r);
+                    if (sm.ok && r.okSamples() == 0) r.startMs = before + sm.ttfbMs;
+                    r.samples.add(sm);
+                    before = (System.nanoTime() - t0) / 1_000_000;
+                }
+                if (r.okSamples() == 0) {
+                    Sample first = r.samples.isEmpty() ? null : r.samples.get(0);
+                    throw new IOException(first == null || first.error == null ? "no video data" : first.error);
+                }
+                r.stats();
+                // A piece cut short doesn't tell the bitrate by itself; its full size (from the server) and play time do.
+                if (r.needMbps <= 0) {
+                    for (Sample s : r.samples) {
+                        long size = s.complete ? s.bytes : s.length;
+                        if (s.ok && size > 0 && s.segSeconds > 0) { r.needMbps = size * 8 / 1e6 / s.segSeconds; break; }
+                    }
+                }
+                if (r.live) refresh(r, mediaAt);
+                r.ok = true;
+            } else if (text.contains("<MPD")) {
+                r.format = "dash";
+                if (tvStyle) r.noteCors(f);
                 r.startMs = f.firstByteMs;
-                r.mbps = f.body.length * 8 / 1e6 / Math.max(0.05, (f.totalMs - f.firstByteMs) / 1000.0);
-                r.ok = f.body.length > 0;
-                return r;
+                r.ok = true;
+            } else {
+                // A plain video file: its first few MB, timed.
+                Segment s = new Segment();
+                s.url = url;
+                Sample sm = sample(s, headers, r);
+                r.samples.add(sm);
+                if (!sm.ok) throw new IOException(sm.error == null ? "no video data" : sm.error);
+                if (r.format == null || r.format.equals("fmp4")) r.format = "mp4";
+                r.startMs = sm.ttfbMs;
+                r.corsChecked = false; // plain files play without CORS
+                r.stats();
+                r.ok = true;
             }
-            long before = (System.nanoTime() - t0) / 1_000_000;
-            Fetched seg = fetch(segUrl, headers, MAX_SEGMENT, true);
-            if (seg.body.length == 0) throw new IOException("no video data");
-            r.startMs = before + seg.firstByteMs;
-            double secs = Math.max(0.05, (seg.totalMs - seg.firstByteMs) / 1000.0);
-            r.mbps = seg.body.length * 8 / 1e6 / secs;
-            // Bitrate from the piece itself, only if it downloaded whole (a cut-off piece would understate it).
-            if (r.needMbps <= 0 && segSeconds > 0 && seg.complete) r.needMbps = seg.body.length * 8 / 1e6 / segSeconds;
-            r.ok = true;
         } catch (IOException | RuntimeException e) {
             r.ok = false;
-            String m = e.getMessage();
-            r.error = e instanceof java.net.SocketTimeoutException ? "timed out"
-                    : m != null && m.startsWith("HTTP ") ? "server said " + m.substring(5) : m == null ? "failed" : m;
+            r.error = why(e);
         }
         return r;
     }
 
-    static final class Variant { String url; long bandwidth; }
+    /** A second look a little later: the newest pieces again, and whether the live playlist kept moving. */
+    static void lookAgain(Result r) {
+        if (!r.ok || r.mediaUrl == null || r.headers == null) return;
+        try {
+            long t0 = System.nanoTime();
+            Fetched f = fetch(r.mediaUrl, r.headers, MAX_PLAYLIST, false);
+            if (r.tvStyle) r.noteCors(f);
+            Media m = media(text(f.body), r.mediaUrl);
+            if (m.segments.isEmpty()) throw new IOException("playlist emptied");
+            if (r.live && r.lastSequence >= 0) {
+                String last = m.segments.get(m.segments.size() - 1).url;
+                boolean moved = m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri);
+                r.advancing = r.refreshChecked ? r.advancing && moved : moved;
+                r.refreshChecked = true;
+                r.lastSequence = m.mediaSequence;
+                r.lastUri = last;
+            }
+            for (Segment s : pickSegments(m, 2)) {
+                if ((System.nanoTime() - t0) / 1_000_000 > BUDGET_MS) break;
+                r.samples.add(sample(s, r.headers, r));
+            }
+            r.looks++;
+            r.stats();
+        } catch (IOException | RuntimeException e) {
+            Sample bad = new Sample();
+            bad.error = "second look: " + why(e);
+            r.samples.add(bad);
+            r.looks++;
+        }
+    }
+
+    /** Waits about one piece's length after the first playlist, then checks a live playlist moved on. */
+    private static void refresh(Result r, long mediaAt) {
+        long wait = (long) Math.max(REFRESH_MIN_MS, Math.min(REFRESH_MAX_MS, r.targetDuration * 1000));
+        long left = wait - (System.nanoTime() - mediaAt) / 1_000_000;
+        try {
+            if (left > 0) Thread.sleep(left);
+            Fetched f = fetch(r.mediaUrl, r.headers, MAX_PLAYLIST, false);
+            if (r.tvStyle) r.noteCors(f);
+            Media m = media(text(f.body), r.mediaUrl);
+            if (m.segments.isEmpty()) return;
+            String last = m.segments.get(m.segments.size() - 1).url;
+            r.refreshChecked = true;
+            r.advancing = m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri);
+            r.lastSequence = m.mediaSequence;
+            r.lastUri = last;
+        } catch (IOException | RuntimeException | InterruptedException ignored) {
+        }
+    }
+
+    private static Sample sample(Segment s, Map<String, String> headers, Result r) {
+        Sample sm = new Sample();
+        sm.segSeconds = s.seconds;
+        try {
+            Fetched f = fetch(s.url, headers, MAX_SEGMENT, true);
+            if (r.tvStyle) r.noteCors(f);
+            sm.bytes = f.body.length;
+            sm.length = f.length;
+            sm.complete = f.complete;
+            sm.ttfbMs = f.firstByteMs;
+            sm.ms = Math.max(1, f.totalMs - f.firstByteMs);
+            if (sm.bytes == 0) throw new IOException("empty piece");
+            sm.mbps = sm.bytes * 8 / 1e6 / Math.max(0.05, sm.ms / 1000.0);
+            if (r.format == null) r.format = sniffFormat(f.body);
+            sm.ok = true;
+        } catch (IOException | RuntimeException e) {
+            sm.error = why(e);
+        }
+        return sm;
+    }
+
+    static String why(Throwable e) {
+        String m = e.getMessage();
+        return e instanceof java.net.SocketTimeoutException ? "timed out"
+                : m != null && m.startsWith("HTTP ") ? "server said " + m.substring(5) : m == null ? "failed" : m;
+    }
+
+    static String text(byte[] b) {
+        String s = new String(b, StandardCharsets.UTF_8);
+        if (s.startsWith("\uFEFF")) s = s.substring(1);
+        return s.trim();
+    }
+
+    /** What the first bytes of a piece say it is: ts, fmp4, aac (packed audio), webm; else null. */
+    static String sniffFormat(byte[] b) {
+        if (b == null || b.length < 4) return null;
+        if ((b[0] & 0xFF) == 0x47 && (b.length < 189 || (b[188] & 0xFF) == 0x47)) return "ts";
+        if (b.length >= 8) {
+            String box = new String(b, 4, 4, StandardCharsets.ISO_8859_1);
+            if (box.equals("ftyp") || box.equals("styp") || box.equals("moof") || box.equals("sidx")
+                    || box.equals("emsg") || box.equals("prft")) return "fmp4";
+        }
+        if (b[0] == 'I' && b[1] == 'D' && b[2] == '3') return "aac";
+        if ((b[0] & 0xFF) == 0xFF && ((b[1] & 0xF6) == 0xF0)) return "aac";
+        if ((b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45 && (b[2] & 0xFF) == 0xDF && (b[3] & 0xFF) == 0xA3) return "webm";
+        return null;
+    }
+
+    // ------------------------------------------------------------------ quick check before casting
+
+    /** What a quick TV-style look found out about a stream. */
+    static final class Info {
+        /** Why the TV is refused ("server said 403"), or null. */
+        String refused;
+        String cors, format;
+        boolean corsChecked, corsOk, live;
+    }
+
+    private static final Map<String, Info> INFO = new ConcurrentHashMap<>();
+
+    /**
+     * Quick check before sending a stream to the TV (blocking, a few seconds at most): can a TV-style request get it,
+     * is the TV's player allowed (CORS), and what format its pieces are (the TV must be told fMP4).
+     */
+    static Info inspect(String url) {
+        Info cached = url == null ? null : INFO.get(url);
+        if (cached != null) return cached;
+        Info in = new Info();
+        if (!secure(url)) return in;
+        Result tmp = new Result();
+        try {
+            Fetched f = fetch(url, tvHeaders(), MAX_PLAYLIST, false);
+            String text = text(f.body);
+            if (text.startsWith("#EXTM3U")) {
+                tmp.noteCors(f);
+                String mediaUrl = url;
+                List<Variant> vs = variants(text, url);
+                if (!vs.isEmpty()) {
+                    Variant v = best(vs);
+                    f = fetch(v.url, tvHeaders(), MAX_PLAYLIST, false);
+                    tmp.noteCors(f);
+                    text = text(f.body);
+                    mediaUrl = v.url;
+                }
+                Media m = media(text, mediaUrl);
+                in.live = !m.ended;
+                if (m.mapUri != null) in.format = "fmp4";
+                if (!m.segments.isEmpty()) {
+                    List<Segment> one = pickSegments(m, 1);
+                    try {
+                        Fetched seg = fetch(one.get(0).url, tvHeaders(), 4096, true);
+                        tmp.noteCors(seg);
+                        if (in.format == null) in.format = sniffFormat(seg.body);
+                    } catch (IOException e) {
+                        String w = why(e);
+                        if (w.startsWith("server said 4")) in.refused = w + " (video pieces)";
+                    }
+                }
+                in.corsChecked = tmp.corsChecked;
+                in.corsOk = tmp.corsOk;
+                in.cors = tmp.cors;
+            } else if (f.body.length > 0 && !text.contains("<MPD")) {
+                in.format = sniffFormat(f.body);
+            }
+        } catch (IOException e) {
+            String w = why(e);
+            if (w.startsWith("server said 4")) in.refused = w;
+        } catch (RuntimeException ignored) {
+        }
+        if (INFO.size() > 60) INFO.clear();
+        INFO.put(url, in);
+        TvLog.i("tvcheck", TvLog.url(url) + ": " + (in.refused != null ? "refused (" + in.refused + ")" : "ok")
+                + " · format " + (in.format == null ? "?" : in.format)
+                + (in.corsChecked ? " · CORS " + in.cors + (in.corsOk ? "" : " (the TV's player may be refused)") : ""));
+        return in;
+    }
+
+    /** The format the TV should be told for [url]'s pieces, once inspect() ran: "fmp4", "aac", "ts", or null. */
+    static String segmentFormat(String url) {
+        Info in = url == null ? null : INFO.get(url);
+        return in == null ? null : in.format;
+    }
+
+    static boolean inspected(String url) { return url != null && INFO.containsKey(url); }
+
+    /** For tests. */
+    static void forget() { INFO.clear(); }
+
+    /**
+     * Quick check before sending a video to the TV: can a TV-style request get it? Null if yes (or if it can't tell,
+     * e.g. no network), else why not ("server said 403").
+     */
+    static String tvRefuses(String url) {
+        if (!secure(url)) return null;
+        return inspect(url).refused;
+    }
+
+    // ------------------------------------------------------------------ playlists
+
+    static final class Variant {
+        String url, codecs;
+        long bandwidth;
+        int width, height;
+        double fps;
+    }
+
     static final class Segment { String url; double seconds; }
 
-    /** The highest-bandwidth variant of a master playlist, or null if this is already a media playlist. */
-    static Variant bestVariant(String m3u8, String base) {
-        Variant best = null;
+    static final class Media {
+        final List<Segment> segments = new ArrayList<>();
+        double targetDuration;
+        long mediaSequence;
+        boolean ended;
+        String mapUri, keyMethod, keyUri;
+    }
+
+    private static final java.util.regex.Pattern ATTR = java.util.regex.Pattern.compile("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)");
+
+    static Map<String, String> attrs(String line) {
+        Map<String, String> m = new java.util.HashMap<>();
+        int c = line.indexOf(':');
+        if (c < 0) return m;
+        java.util.regex.Matcher x = ATTR.matcher(line.substring(c + 1));
+        while (x.find()) {
+            String v = x.group(2);
+            if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) v = v.substring(1, v.length() - 1);
+            m.put(x.group(1), v);
+        }
+        return m;
+    }
+
+    /** A master playlist's quality levels (empty for a media playlist). */
+    static List<Variant> variants(String m3u8, String base) {
+        List<Variant> out = new ArrayList<>();
         String[] lines = m3u8.split("\r?\n");
         for (int i = 0; i < lines.length; i++) {
             String l = lines[i].trim();
             if (!l.startsWith("#EXT-X-STREAM-INF")) continue;
-            long bw = 0;
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("[:,]BANDWIDTH=(\\d+)").matcher(l);
-            if (m.find()) bw = Long.parseLong(m.group(1));
+            Map<String, String> a = attrs(l);
+            Variant v = new Variant();
+            try { v.bandwidth = Long.parseLong(a.containsKey("BANDWIDTH") ? a.get("BANDWIDTH").trim() : "0"); } catch (NumberFormatException e) { v.bandwidth = 0; }
+            String res = a.get("RESOLUTION");
+            if (res != null && res.contains("x")) {
+                try {
+                    v.width = Integer.parseInt(res.substring(0, res.indexOf('x')).trim());
+                    v.height = Integer.parseInt(res.substring(res.indexOf('x') + 1).trim());
+                } catch (NumberFormatException ignored) {}
+            }
+            try { if (a.containsKey("FRAME-RATE")) v.fps = Double.parseDouble(a.get("FRAME-RATE").trim()); } catch (NumberFormatException ignored) {}
+            v.codecs = a.get("CODECS");
             for (int j = i + 1; j < lines.length; j++) {
                 String u = lines[j].trim();
                 if (u.isEmpty() || u.startsWith("#")) continue;
-                if (best == null || bw > best.bandwidth) {
-                    best = new Variant();
-                    best.bandwidth = bw;
-                    best.url = resolve(base, u);
-                }
+                v.url = resolve(base, u);
                 break;
             }
+            if (v.url != null) out.add(v);
         }
+        return out;
+    }
+
+    /** The best quality level: the highest bitrate. */
+    static Variant best(List<Variant> vs) {
+        Variant best = null;
+        for (Variant v : vs) if (best == null || v.bandwidth > best.bandwidth) best = v;
         return best;
     }
 
-    /** A recent segment for live streams (a few from the end, surely available), the first one otherwise. */
-    static Segment pickSegment(String m3u8, String base) {
-        List<Segment> segs = new ArrayList<>();
+    /** The highest-bandwidth variant of a master playlist, or null if this is already a media playlist. */
+    static Variant bestVariant(String m3u8, String base) {
+        List<Variant> vs = variants(m3u8, base);
+        return vs.isEmpty() ? null : best(vs);
+    }
+
+    static Media media(String m3u8, String base) {
+        Media m = new Media();
         double dur = 0;
-        boolean ended = false;
         for (String raw : m3u8.split("\r?\n")) {
             String l = raw.trim();
             if (l.startsWith("#EXTINF:")) {
                 try { dur = Double.parseDouble(l.substring(8).split(",")[0].trim()); } catch (NumberFormatException e) { dur = 0; }
+            } else if (l.startsWith("#EXT-X-TARGETDURATION:")) {
+                try { m.targetDuration = Double.parseDouble(l.substring(22).trim()); } catch (NumberFormatException ignored) {}
+            } else if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                try { m.mediaSequence = Long.parseLong(l.substring(22).trim()); } catch (NumberFormatException ignored) {}
             } else if (l.startsWith("#EXT-X-ENDLIST")) {
-                ended = true;
+                m.ended = true;
+            } else if (l.startsWith("#EXT-X-MAP")) {
+                String u = attrs(l).get("URI");
+                if (u != null) m.mapUri = resolve(base, u);
+            } else if (l.startsWith("#EXT-X-KEY")) {
+                Map<String, String> a = attrs(l);
+                m.keyMethod = a.get("METHOD");
+                if ("NONE".equals(m.keyMethod)) m.keyMethod = null;
+                m.keyUri = a.get("URI") == null ? null : resolve(base, a.get("URI"));
             } else if (!l.isEmpty() && !l.startsWith("#")) {
                 Segment s = new Segment();
                 s.url = resolve(base, l);
                 s.seconds = dur;
-                segs.add(s);
+                m.segments.add(s);
                 dur = 0;
             }
         }
-        if (segs.isEmpty()) return null;
-        return ended ? segs.get(0) : segs.get(Math.max(0, segs.size() - 3));
+        if (m.targetDuration <= 0) for (Segment s : m.segments) m.targetDuration = Math.max(m.targetDuration, s.seconds);
+        return m;
+    }
+
+    /**
+     * The pieces to time: for live streams the newest ones (a little back from the very end, which may still be
+     * arriving at the server), the first ones otherwise.
+     */
+    static List<Segment> pickSegments(Media m, int n) {
+        List<Segment> s = m.segments;
+        if (s.isEmpty()) return new ArrayList<>();
+        if (m.ended) return new ArrayList<>(s.subList(0, Math.min(n, s.size())));
+        int end = Math.max(1, s.size() - 1);           // leave the very newest piece out
+        int start = Math.max(0, end - n);
+        return new ArrayList<>(s.subList(start, end));
+    }
+
+    /** A recent segment for live streams (a few from the end, surely available), the first one otherwise. */
+    static Segment pickSegment(String m3u8, String base) {
+        Media m = media(m3u8, base);
+        if (m.segments.isEmpty()) return null;
+        return m.ended ? m.segments.get(0) : m.segments.get(Math.max(0, m.segments.size() - 3));
     }
 
     static String resolve(String base, String ref) {
@@ -229,6 +761,9 @@ final class StreamProbe {
             if (code / 100 != 2) throw new IOException("HTTP " + code);
             Fetched f = new Fetched();
             f.finalUrl = c.getURL().toString();
+            f.acao = c.getHeaderField("Access-Control-Allow-Origin");
+            f.contentType = c.getContentType();
+            f.length = c.getContentLengthLong();
             try (InputStream in = c.getInputStream()) {
                 java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
                 byte[] buf = new byte[32768];

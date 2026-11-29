@@ -1,0 +1,394 @@
+package com.tvplay.fold;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.AlertDialog;
+import android.app.Application;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.webkit.WebView;
+
+import com.sun.net.httpserver.HttpServer;
+
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.net.SocketFactory;
+
+/**
+ * Picking the best stream: quality, steadiness, what the TV's player needs (CORS, the piece format), what the TV
+ * did before; streams whose address doesn't say so; silence on the hidden page; several channels at once.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 36)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class QualityTest {
+    Application app;
+    HttpServer cdn;
+    String base;
+    final AtomicInteger seq = new AtomicInteger(100);
+
+    static byte[] ts(int size) {
+        byte[] b = new byte[size];
+        for (int i = 0; i < size; i += 188) b[i] = 0x47;
+        return b;
+    }
+
+    static byte[] fmp4(int size) {
+        byte[] b = new byte[size];
+        System.arraycopy(new byte[]{0, 0, 0, 24, 's', 't', 'y', 'p'}, 0, b, 0, 8);
+        return b;
+    }
+
+    @Before public void setUp() throws Exception {
+        app = RuntimeEnvironment.getApplication();
+        Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
+        Chromecast.testSockets = SocketFactory.getDefault();
+        ServerJobs.reset();
+        Servers.SECOND_LOOK_AFTER_MS = 300;
+        StreamProbe.REFRESH_MIN_MS = 200;
+        StreamProbe.REFRESH_MAX_MS = 400;
+        StreamProbe.forget();
+        StreamProbe.testAllowHttp = true;
+        TvLog.init(app);
+        TvLog.clear();
+        cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        cdn.createContext("/", ex -> {
+            String p = ex.getRequestURI().getPath();
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            if (origin != null && !p.startsWith("/nocors/")) ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+            byte[] body;
+            if (p.endsWith("/master.m3u8")) {
+                body = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nlow.m3u8\n"
+                        + "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,FRAME-RATE=59.940,CODECS=\"avc1.64001f,mp4a.40.2\"\nhigh.m3u8\n").getBytes();
+            } else if (p.endsWith("high.m3u8") || p.endsWith("low.m3u8") || p.endsWith("media.m3u8")) {
+                // A live playlist that moves on with every fetch (or not, under /stalled/).
+                int s = p.startsWith("/stalled/") ? 100 : seq.incrementAndGet();
+                StringBuilder b = new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:" + s + "\n");
+                if (p.startsWith("/cmaf/")) b.append("#EXT-X-MAP:URI=\"init.mp4\"\n");
+                for (int i = 0; i < 4; i++) b.append("#EXTINF:1.0,\n").append(p.startsWith("/cmaf/") ? "seg" : "s").append(s + i).append(p.startsWith("/cmaf/") ? ".m4s" : ".ts").append("\n");
+                body = b.toString().getBytes();
+            } else if (p.endsWith(".m4s") || p.endsWith("init.mp4")) {
+                body = fmp4(120_000);
+            } else if (p.endsWith(".ts") || p.startsWith("/sh/access/")) {
+                body = ts(150_000);
+            } else if (p.startsWith("/m/") || p.startsWith("/api/")) {
+                body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nhttps://x/a.ts\n".getBytes();
+            } else {
+                body = "<html></html>".getBytes();
+                ex.getResponseHeaders().add("Content-Type", "text/html");
+            }
+            ex.sendResponseHeaders(200, body.length);
+            try (OutputStream o = ex.getResponseBody()) { o.write(body); }
+        });
+        cdn.start();
+        base = "http://127.0.0.1:" + cdn.getAddress().getPort();
+    }
+
+    @After public void tearDown() {
+        ServerJobs.reset();
+        Chromecast.stop();
+        Chromecast.testSockets = null;
+        StreamProbe.testAllowHttp = false;
+        cdn.stop(0);
+    }
+
+    // ------------------------------------------------------------------ measuring
+
+    @Test public void deepMeasure_readsQualityFormatAndSteadiness() {
+        StreamProbe.Result r = StreamProbe.measureForTv(base + "/a/master.m3u8", null);
+        assertTrue(r.error, r.ok);
+        assertTrue(r.playsOnTv());
+        assertEquals(720, r.height);
+        assertEquals(59.94, r.fps, 0.01);
+        assertEquals("avc1.64001f,mp4a.40.2", r.codecs);
+        assertEquals(2, r.variants);
+        assertEquals(3.0, r.needMbps, 0.001);
+        assertEquals("ts", r.format);
+        assertTrue(r.live);
+        assertTrue("checked the live playlist moved on", r.refreshChecked);
+        assertTrue(r.advancing);
+        assertEquals("several pieces timed", 3, r.okSamples());
+        assertEquals("720p60", r.quality());
+        assertTrue(r.summary(), r.summary().contains("📺 plays on the TV"));
+        assertTrue(r.summary(), r.summary().contains("720p60"));
+        String d = r.details();
+        assertTrue(d, d.contains("2 quality levels") && d.contains("playlist moving") && d.contains("slowest/avg/fastest")
+                && d.contains("CORS *") && d.contains("avc1.64001f"));
+        // A second look later adds pieces (steadiness over time).
+        int before = r.samples.size();
+        StreamProbe.lookAgain(r);
+        assertEquals(2, r.looks);
+        assertTrue(r.samples.size() > before);
+        assertTrue(r.advancing);
+    }
+
+    @Test public void stalledLivePlaylist_isntSteady_andRanksBelow() {
+        StreamProbe.Result moving = StreamProbe.measureForTv(base + "/a/media.m3u8", null);
+        StreamProbe.Result stalled = StreamProbe.measureForTv(base + "/stalled/media.m3u8", null);
+        assertTrue(moving.ok);
+        assertTrue(stalled.ok);
+        assertTrue(stalled.refreshChecked);
+        assertFalse(stalled.advancing);
+        assertFalse(stalled.steady());
+        assertTrue(stalled.details(), stalled.details().contains("playlist STALLED"));
+        assertTrue(stalled.summary().contains("live playlist stalled"));
+        assertTrue(moving.score() > stalled.score());
+    }
+
+    @Test public void ranking_playsOnTv_thenSteady_thenQuality() {
+        StreamProbe.Result steady540 = made(true, true, 540, 3, 2.0), shaky1080 = made(true, true, 1080, 6, 0.9),
+                browser1080 = made(false, false, 1080, 3, 5), steady1080 = made(true, true, 1080, 4, 3), noCors = made(true, false, 1080, 4, 3);
+        assertTrue(steady540.steady());
+        assertFalse(shaky1080.steady());
+        assertTrue("steady beats sharper but buffering", steady540.score() > shaky1080.score());
+        assertTrue("the TV can play it beats anything browser-only", shaky1080.score() > browser1080.score());
+        assertTrue("among steady ones, the sharper wins", steady1080.score() > steady540.score());
+        assertTrue("the TV's player allowed (CORS) beats not allowed", steady1080.score() > noCors.score());
+        // What the TV did before counts: a server it keeps refusing drops.
+        StreamProbe.Result refusedBefore = made(true, true, 1080, 4, 3);
+        refusedBefore.tvFailed = 2;
+        assertTrue(steady540.score() > refusedBefore.score());
+        assertTrue(refusedBefore.summary().contains("on your TV before: refused 2×"));
+        Map<String, StreamProbe.Result> res = new LinkedHashMap<>();
+        res.put("Server 1", browser1080);
+        res.put("Server 2", steady540);
+        List<String> rk = new ArrayList<>(res.keySet());
+        rk.sort((a, b) -> Double.compare(res.get(b).score(), res.get(a).score()));
+        assertEquals("Server 2", Servers.best(res, rk));
+    }
+
+    /** A hand-made result: slowest piece [minHeadroom]× what a [need] Mbps stream needs. */
+    static StreamProbe.Result made(boolean tvOk, boolean cors, int height, double need, double minHeadroom) {
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true;
+        r.tvOk = tvOk;
+        r.corsChecked = true;
+        r.corsOk = cors;
+        r.cors = cors ? "*" : "none";
+        r.height = height;
+        r.needMbps = need;
+        for (int i = 0; i < 3; i++) {
+            StreamProbe.Sample s = new StreamProbe.Sample();
+            s.ok = true;
+            s.mbps = need * minHeadroom * (1 + i * 0.1);
+            s.segSeconds = 4;
+            s.ms = 500;
+            s.complete = true;
+            r.samples.add(s);
+        }
+        r.stats();
+        r.startMs = 800;
+        return r;
+    }
+
+    // ------------------------------------------------------------------ the TV's player: format, CORS, history
+
+    @Test public void fmp4Stream_theTvIsToldItsFormat() throws Exception {
+        assertEquals("ts", StreamProbe.sniffFormat(ts(400)));
+        assertEquals("fmp4", StreamProbe.sniffFormat(fmp4(64)));
+        assertEquals("aac", StreamProbe.sniffFormat(new byte[]{'I', 'D', '3', 4, 0, 0, 0, 0}));
+        assertEquals("webm", StreamProbe.sniffFormat(new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0, 0, 0, 0}));
+        assertNull(StreamProbe.sniffFormat("hello world".getBytes()));
+
+        String url = base + "/cmaf/master.m3u8";
+        StreamProbe.Info in = StreamProbe.inspect(url);
+        assertNull(in.refused);
+        assertEquals("fmp4", in.format);
+        assertTrue(in.corsOk);
+        JSONObject media = new JSONObject(Chromecast.loadJson(url, CastMedia.HLS, "x", 1)).getJSONObject("media");
+        assertEquals("fmp4", media.getString("hlsSegmentFormat"));
+        assertEquals("fmp4", media.getString("hlsVideoSegmentFormat"));
+        // TS streams stay "ts", as before.
+        StreamProbe.inspect(base + "/a/master.m3u8");
+        assertEquals("ts", new JSONObject(Chromecast.loadJson(base + "/a/master.m3u8", CastMedia.HLS, "x", 1)).getJSONObject("media").getString("hlsSegmentFormat"));
+        assertTrue(TvLog.text().contains("tvcheck") && TvLog.text().contains("format fmp4"));
+
+        // Casting an fMP4 stream: the check runs with the cast and the TV's LOAD says fmp4.
+        StreamProbe.forget();
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null), url, CastMedia.HLS, "");
+        JSONObject load = tv.next("LOAD");
+        assertEquals("fmp4", load.getJSONObject("media").getString("hlsSegmentFormat"));
+        assertTrue(TvLog.text().contains("telling the TV the pieces are fmp4"));
+    }
+
+    @Test public void tvHistory_remembersWhatPlayedAndWhatTheTvRefused() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                "https://good.example/live/index.m3u8", CastMedia.HLS, "");
+        tv.next("LOAD");
+        ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
+        ChromecastTest.waitFor(() -> TvHistory.of(app, "https://good.example/other.m3u8")[0] == 1);
+        // Another stream from a server the TV refuses.
+        s.switchTo("https://bad.example/live/index.m3u8", CastMedia.HLS);
+        tv.next("LOAD");
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":3}");
+        ChromecastTest.waitFor(() -> TvHistory.of(app, "https://bad.example/x.m3u8")[1] == 1);
+        assertEquals("counted once, though the TV reports it twice", 1, TvHistory.of(app, "https://bad.example/x.m3u8")[1]);
+        assertTrue(TvLog.text(), TvLog.text().contains("tvhistory: bad.example: refused"));
+        // Clear data → Chromecast forgets it.
+        PrivacyTools.forgetChromecast(app);
+        assertEquals(0, TvHistory.of(app, "https://good.example/x")[0]);
+    }
+
+    // ------------------------------------------------------------------ hidden addresses, silence
+
+    static android.webkit.WebResourceRequest req(String url, String accept) {
+        return new android.webkit.WebResourceRequest() {
+            @Override public Uri getUrl() { return Uri.parse(url); }
+            @Override public boolean isForMainFrame() { return false; }
+            @Override public boolean isRedirect() { return false; }
+            @Override public boolean hasGesture() { return false; }
+            @Override public String getMethod() { return "GET"; }
+            @Override public Map<String, String> getRequestHeaders() {
+                Map<String, String> m = new java.util.HashMap<>();
+                m.put("Accept", accept);
+                m.put("Referer", "https://player.example/embed/1");
+                return m;
+            }
+        };
+    }
+
+    @Test public void hiddenPage_recognizesPlaylistsByContent_andRefusesAnythingThatWouldMakeSound() {
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        StreamFinder f = rc.get().finder;
+        f.listServers("https://streams.example/game", s -> {});
+        android.webkit.WebViewClient c = f.web.getWebViewClient();
+        // A playlist behind an address that doesn't say so (like ".../m/<token>"): recognized, and let through.
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/m/abc123token", "*/*")));
+        assertEquals(base + "/m/abc123token", f.lastStream);
+        assertTrue(TvLog.text().contains("a playlist without a playlist address"));
+        // Video without a file extension (like ".../sh/access/<code>"): refused, so nothing plays out loud.
+        android.webkit.WebResourceResponse v = c.shouldInterceptRequest(f.web, req(base + "/sh/access/c29tZWNvZGU", "*/*"));
+        assertNotNull(v);
+        assertEquals(404, v.getStatusCode());
+        assertEquals(1, f.silenced.get());
+        // Scripts, styles, images and page documents aren't touched.
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/player.js", "*/*")));
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/frame", "text/html,application/xhtml+xml")));
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/pic", "image/avif,image/webp")));
+        rc.pause().stop().destroy();
+    }
+
+    @Test public void visiblePage_findsAPlaylistWithoutAPlaylistAddress_whenVideoPiecesArrive() throws Exception {
+        Intent i = new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/game")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        WebView web = (WebView) SmokeTest.findType(b.getWindow().getDecorView(), WebView.class);
+        android.webkit.WebViewClient c = web.getWebViewClient();
+        // The player fetched its playlist from an API address, then video pieces: the playlist is found by content.
+        assertNull(c.shouldInterceptRequest(web, req(base + "/api/stream?id=7", "*/*")));
+        assertNull("this page plays as usual: nothing blocked", c.shouldInterceptRequest(web, req(base + "/live/seg1.ts", "*/*")));
+        ServerTest.until(() -> !b.foundMedia().isEmpty());
+        assertEquals(base + "/api/stream?id=7", b.bestMedia().url);
+        bc.pause().stop().destroy();
+    }
+
+    // ------------------------------------------------------------------ several channels; "Use" only saves
+
+    static ServerJobs.ChannelResult result(String url, String name, StreamProbe.Result... rs) {
+        ServerJobs.ChannelResult cr = new ServerJobs.ChannelResult(url, name);
+        cr.results = new LinkedHashMap<>();
+        for (int k = 0; k < rs.length; k++) cr.results.put("Server " + (k + 1), rs[k]);
+        cr.ranked = new ArrayList<>(cr.results.keySet());
+        cr.ranked.sort((a, b) -> Double.compare(cr.results.get(b).score(), cr.results.get(a).score()));
+        return cr;
+    }
+
+    @Test public void results_useOnlySaves_andUseBestForAll() {
+        Prefs.addChannel(app, "One", "https://one.example/live");
+        Prefs.addChannel(app, "Two", "https://two.example/live");
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        ServerJobs jobs = ServerJobs.get(app);
+        jobs.batch.add(result("https://one.example/live", "CH 1", made(false, false, 720, 3, 3), made(true, true, 540, 2, 3)));
+        jobs.batch.add(result("https://two.example/live", "CH 2", made(true, true, 1080, 5, 2), made(true, true, 720, 3, 3)));
+        jobs.batchSize = 2;
+        jobs.unseen = true;
+        assertTrue(jobs.status(), jobs.status().contains("2 channels tested: 2 with a server for the TV"));
+        jobs.showResults(r);
+        AlertDialog o = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals("2 channels tested", shadowOf(o).getTitle().toString());
+        assertTrue(o.getListView().getAdapter().getItem(0).toString().contains("CH 1  ·  best: Server 2"));
+        // One channel's list: "Use" saves it; nothing plays, the hidden page isn't loaded.
+        shadowOf(o).clickOnItem(1);
+        AlertDialog one = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(shadowOf(one).getTitle().toString().startsWith("CH 2 · Best for the TV now: Server 1"));
+        one.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("Server 1", Prefs.channelServer(app, "https://two.example/live"));
+        assertNull("nothing cast", Chromecast.session());
+        assertFalse("no channel opened", r.finder.busy());
+        assertNull(shadowOf(r).getNextStartedActivity());
+        // Back to the overview: use the best for all.
+        jobs.showResults(r);
+        AlertDialog o2 = (AlertDialog) ShadowDialog.getLatestDialog();
+        o2.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("Server 2", Prefs.channelServer(app, "https://one.example/live"));
+        assertEquals("Server 1", Prefs.channelServer(app, "https://two.example/live"));
+        assertNull(Chromecast.session());
+        rc.pause().stop().destroy();
+    }
+
+    @Test public void testChannels_pickSomeOrAll_runOneAfterAnother() {
+        Prefs.addChannel(app, "One", "https://one.example/live");
+        Prefs.addChannel(app, "Two", "https://two.example/live");
+        Prefs.addChannel(app, "Three", "https://three.example/live");
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        r.getWindow().getDecorView().findViewWithTag("ch:testmany").performClick();
+        AlertDialog d = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals("Test which channels?", shadowOf(d).getTitle().toString());
+        assertEquals(3, d.getListView().getAdapter().getCount());
+        d.getButton(DialogInterface.BUTTON_NEUTRAL).performClick(); // Select all
+        assertTrue(d.isShowing());
+        assertEquals("Select none", d.getButton(DialogInterface.BUTTON_NEUTRAL).getText().toString());
+        for (int k = 0; k < 3; k++) assertTrue(d.getListView().isItemChecked(k));
+        d.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        ServerJobs jobs = ServerJobs.get(app);
+        assertTrue(jobs.running);
+        assertEquals(3, jobs.batchSize);
+        assertEquals("https://one.example/live", jobs.url);
+        assertEquals(2, jobs.queue.size());
+        assertTrue(jobs.status(), jobs.status().contains("CH 1's servers (1 of 3)"));
+        assertTrue("its page is loading out of sight", jobs.finder.busy());
+        // A channel already waiting isn't added twice; a new one joins the queue.
+        List<String[]> more = new ArrayList<>();
+        more.add(new String[]{"https://three.example/live", "CH 3"});
+        more.add(new String[]{"https://four.example/live", "CH 4"});
+        jobs.startMany(app, more);
+        assertEquals(3, jobs.queue.size());
+        jobs.stop();
+        assertFalse(jobs.running);
+        rc.pause().stop().destroy();
+    }
+}

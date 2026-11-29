@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.9)
+## Review against OWASP MASVS v2.1 (TV Play 4.0)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,21 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 4.0
+
+- **Measuring like the TV:** TV-style requests now carry the Origin of the Chromecast's media player
+  (`https://www.gstatic.com`) so the CORS answer can be checked; AES-128 key addresses are fetched the same way. Up to
+  3 pieces per look (2 MB / 3 s each) plus a second look; https only; nothing kept but the figures.
+- **TV history** (`TvHistory`): stream server host names only, with how often each played or was refused on your TV
+  (at most 40), kept with the Cast settings and cleared by "Clear data → Chromecast". Used to rank servers.
+- **Content checks:** on the hidden page, a GET from a frame whose address doesn't say what it is (not a script,
+  style, image or document) is fetched once more by TV Play (first 4 KB, with the page's headers and cookies for that
+  address) to see whether it's a playlist (recognized) or audio/video (refused with 404, so nothing plays out loud).
+  The visible page does the same in the background for video-looking addresses, and when video pieces arrive with no
+  known playlist; nothing is blocked there. At most 80 / 60 checks per page load.
+- **Format check before casting:** each HLS stream's playlist and one piece's first 4 KB, TV-style, so the TV is told
+  the right format. Results are kept in memory only (at most 60).
 
 ### Changed in 3.9
 

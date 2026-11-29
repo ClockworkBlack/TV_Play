@@ -1,0 +1,107 @@
+package com.tvplay.fold;
+
+import android.net.Uri;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * Tells what a page's request really is by its first bytes, not its address: many stream sites hide their playlist
+ * behind addresses like ".../m/&lt;token&gt;" or ".../access/&lt;code&gt;", and fetch video pieces without a file
+ * extension. Used to recognize those streams, and (on the hidden page) to refuse anything that is audio or video,
+ * so a server test never makes sound.
+ */
+final class StreamSniff {
+    private StreamSniff() {}
+
+    static final int CONNECT_MS = 3000, READ_MS = 3000, HEAD_BYTES = 4096;
+
+    /** Addresses that are surely not video or playlists (scripts, styles, fonts, page documents, images, data). */
+    private static final Pattern STATIC = Pattern.compile(
+            "(?i).*\\.(js|mjs|css|json|html?|xml|woff2?|ttf|otf|eot|wasm|map|svg|ico|gif|jpe?g|png|webp|avif|bmp)$");
+
+    /** The kinds a request can turn out to be. */
+    static final String HLS = "hls", DASH = "dash", MEDIA = "media", OTHER = "other";
+
+    /**
+     * Worth checking: a GET from a frame (not the page itself), fetched by a script or the video player (not an image,
+     * a style or a document), with an address that doesn't say what it is.
+     */
+    static boolean candidate(WebResourceRequest r) {
+        if (r.isForMainFrame() || !"GET".equalsIgnoreCase(r.getMethod())) return false;
+        Uri u = r.getUrl();
+        String scheme = u.getScheme();
+        if (!"https".equals(scheme) && !"http".equals(scheme)) return false;
+        Map<String, String> h = r.getRequestHeaders();
+        String accept = h == null ? null : h.get("Accept");
+        if (accept != null) {
+            String a = accept.toLowerCase(Locale.ROOT);
+            if (a.contains("text/html") || a.startsWith("image/") || a.contains("text/css")) return false;
+        }
+        String path = u.getPath() == null ? "" : u.getPath();
+        return !STATIC.matcher(path).matches();
+    }
+
+    /**
+     * Fetches the first few KB of [url] the way the page asked for it (its headers and cookies) and says what it is:
+     * HLS, DASH, MEDIA (audio or video), OTHER; null if it couldn't be fetched.
+     */
+    static String kind(String url, Map<String, String> headers) {
+        if (!StreamProbe.secure(url)) return null;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(CONNECT_MS);
+            c.setReadTimeout(READ_MS);
+            c.setInstanceFollowRedirects(true);
+            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (!e.getKey().equalsIgnoreCase("Range")) c.setRequestProperty(e.getKey(), e.getValue());
+            }
+            try {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+            } catch (RuntimeException ignored) {}
+            int code = c.getResponseCode();
+            if (code / 100 != 2) return null;
+            String type = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
+            byte[] head = new byte[HEAD_BYTES];
+            int got = 0;
+            try (InputStream in = c.getInputStream()) {
+                int n;
+                while (got < head.length && (n = in.read(head, got, head.length - got)) > 0) got += n;
+            }
+            byte[] b = java.util.Arrays.copyOf(head, got);
+            return kindOf(b, type);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** What [b] (a response's first bytes) with content type [type] is. */
+    static String kindOf(byte[] b, String type) {
+        String text = StreamProbe.text(b);
+        if (text.startsWith("#EXTM3U")) return HLS;
+        if (text.contains("<MPD")) return DASH;
+        if (StreamProbe.sniffFormat(b) != null) return MEDIA;
+        String t = type == null ? "" : type;
+        if (t.startsWith("video/") || t.startsWith("audio/") || t.contains("mp2t")) return MEDIA;
+        if (t.contains("mpegurl")) return HLS;
+        if (t.contains("dash+xml")) return DASH;
+        return OTHER;
+    }
+
+    /** "hls" → the cast type for it. */
+    static String castType(String kind) { return DASH.equals(kind) ? CastMedia.DASH : CastMedia.HLS; }
+
+    static String headText(byte[] b) { return new String(b, StandardCharsets.UTF_8); }
+}

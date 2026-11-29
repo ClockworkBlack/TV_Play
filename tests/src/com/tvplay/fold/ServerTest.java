@@ -51,6 +51,10 @@ public class ServerTest {
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
         ServerJobs.reset();
+        Servers.SECOND_LOOK_AFTER_MS = 300;
+        StreamProbe.REFRESH_MIN_MS = 200;
+        StreamProbe.REFRESH_MAX_MS = 400;
+        StreamProbe.forget();
         StreamProbe.testAllowHttp = true;
         // A fake video server: a master playlist (2 qualities), a live media playlist, 500 KB segments.
         cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -313,9 +317,14 @@ public class ServerTest {
         assertTrue(shadowOf(res).getTitle().toString(), shadowOf(res).getTitle().toString().contains("Best for the TV now: Server 1"));
         assertTrue(res.getListView().getAdapter().getItem(0).toString().startsWith("⭐  Server 1"));
         p.currentServer = "Server 3";
+        tv.got.clear();
         res.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
         ShadowLooper.idleMainLooper();
-        assertEquals("Server 1", p.currentServer);
+        // "Use" only saves it as the server to use: the page isn't switched, nothing goes to the TV.
+        assertEquals("Server 1", Prefs.channelServer(app, "https://streams.example/game"));
+        assertEquals("page left as it was", "Server 3", p.currentServer);
+        Thread.sleep(200);
+        for (org.json.JSONObject j : tv.got) assertFalse("TV untouched", "LOAD".equals(j.optString("type")));
         assertNull("seen", jobs.status());
         pc[0].pause().stop().destroy();
     }

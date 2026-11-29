@@ -134,6 +134,11 @@ final class Servers {
     private static final java.util.regex.Pattern VIDEOISH = java.util.regex.Pattern.compile(
             "(?i)(m3u|\\.mpd|manifest|playlist|chunklist|/hls/|/dash/|\\.ts$|\\.m4s$|\\.flv|\\.mkv|/live/|/stream)");
 
+    /** An address that looks like video or a playlist (by its words), without saying m3u8. */
+    static boolean videoish(android.net.Uri u) {
+        return VIDEOISH.matcher(u.getPath() == null ? "" : u.getPath()).find();
+    }
+
     /** Called for every request a driven page makes (any thread). */
     static void noteRequest(android.webkit.WebResourceRequest r) {
         if (r.isForMainFrame()) return;
@@ -159,8 +164,18 @@ final class Servers {
 
     interface Progress {
         void step(String label, int index, int count);
+        /** What the test is doing besides trying a server ("measuring Server 2", "second look"). */
+        default void phase(String text) {}
         void done(Map<String, StreamProbe.Result> results, List<String> ranked);
     }
+
+    /**
+     * Measurements run one at a time, so they never share the connection (each server's speeds are its own), while
+     * the page goes on to the next server.
+     */
+    private static final java.util.concurrent.ExecutorService MEASURE = java.util.concurrent.Executors.newSingleThreadExecutor();
+    /** The second look at each playable server comes at least this long after its first. */
+    static volatile long SECOND_LOOK_AFTER_MS = 15000; // tests shorten this
 
     /** A running test; stop() ends it early. */
     static final class Test {
@@ -171,6 +186,9 @@ final class Servers {
         String initialStream, initialOf;
         /** The video of the server tested just before (its playlist keeps reloading for a moment after a switch). */
         String previousStream;
+        /** When each server's first measurement finished (for spacing the second look). */
+        final Map<String, Long> measuredAt = new java.util.HashMap<>();
+        boolean secondLookDone;
         void stop() { stopped = true; }
     }
 
@@ -225,22 +243,62 @@ final class Servers {
                 TvLog.i("tester", s.label + ": video " + TvLog.url(url) + " after " + (now - switchedAt) + " ms; measuring");
                 final Map<String, String> headers = page.lastStreamHeaders() != null ? new java.util.HashMap<>(page.lastStreamHeaders())
                         : WatchActivity.headersFor(page.context(), url, page.pageUrl());
+                final android.content.Context ctx = page.context();
                 synchronized (t) { t.measuring++; }
-                new Thread(new Runnable() {
+                MEASURE.execute(new Runnable() {
                     @Override public void run() {
+                        if (t.stopped) { h.post(new Runnable() { @Override public void run() { synchronized (t) { t.measuring--; } } }); return; }
+                        h.post(new Runnable() { @Override public void run() { if (!t.stopped) p.phase("measuring " + s.label); } });
                         final StreamProbe.Result r = StreamProbe.measureForTv(url, headers);
-                        TvLog.i("tester", s.label + ": " + r.summary());
+                        int[] hist = TvHistory.of(ctx, url);
+                        r.tvPlayed = hist[0];
+                        r.tvFailed = hist[1];
+                        TvLog.i("tester", s.label + ": " + r.details());
                         h.post(new Runnable() {
                             @Override public void run() {
                                 t.results.put(s.label, r);
+                                t.measuredAt.put(s.label, SystemClock.uptimeMillis());
                                 synchronized (t) { t.measuring--; }
                                 finish(page, servers, t, h, p); // finishes once every server has a result
                             }
                         });
                     }
-                }, "tvplay-servertest").start();
+                });
                 // Measuring runs in the background: move on to the next server now.
                 next(page, servers, i + 1, t, h, p);
+            }
+        });
+    }
+
+    /**
+     * Steadiness over time: every server that played gets a second look (its newest pieces, and its live playlist
+     * still moving) at least SECOND_LOOK_AFTER_MS after its first, one at a time.
+     */
+    private static void secondLook(final Page page, final List<Server> servers, final Test t, final Handler h, final Progress p) {
+        final List<String> again = new ArrayList<>();
+        for (Map.Entry<String, StreamProbe.Result> e : t.results.entrySet()) if (e.getValue().ok) again.add(e.getKey());
+        if (again.isEmpty()) { finish(page, servers, t, h, p); return; }
+        synchronized (t) { t.measuring++; }
+        p.phase("a second look at " + again.size() + " server" + (again.size() == 1 ? "" : "s") + " (steadiness over time)");
+        final Map<String, Long> at = new java.util.HashMap<>(t.measuredAt);
+        MEASURE.execute(new Runnable() {
+            @Override public void run() {
+                for (String label : again) {
+                    if (t.stopped) break;
+                    Long first = at.get(label);
+                    long wait = first == null ? 0 : first + SECOND_LOOK_AFTER_MS - SystemClock.uptimeMillis();
+                    if (wait > 0) { try { Thread.sleep(wait); } catch (InterruptedException e) { break; } }
+                    StreamProbe.Result r = t.results.get(label);
+                    if (r == null) continue;
+                    StreamProbe.lookAgain(r);
+                    TvLog.i("tester", label + " (second look): " + r.details());
+                }
+                h.post(new Runnable() {
+                    @Override public void run() {
+                        synchronized (t) { t.measuring--; }
+                        finish(page, servers, t, h, p);
+                    }
+                });
             }
         });
     }
@@ -249,9 +307,10 @@ final class Servers {
         synchronized (t) { return t.measuring == 0 && t.results.size() == servers.size(); }
     }
 
-    private static void finish(Page page, List<Server> servers, Test t, Handler h, Progress p) {
+    private static void finish(Page page, final List<Server> servers, final Test t, final Handler h, final Progress p) {
         synchronized (t) {
             if (t.stopped || t.measuring > 0 || t.results.size() < servers.size()) return; // a measurement still running
+            if (!t.secondLookDone) { t.secondLookDone = true; secondLook(page, servers, t, h, p); return; }
             t.stopped = true;
         }
         final Map<String, StreamProbe.Result> res = new LinkedHashMap<>(t.results);
@@ -259,7 +318,9 @@ final class Servers {
         Collections.sort(ranked, new Comparator<String>() {
             @Override public int compare(String a, String b) { return Double.compare(res.get(b).score(), res.get(a).score()); }
         });
-        TvLog.i("tester", "ranking: " + ranked);
+        StringBuilder rk = new StringBuilder();
+        for (String l : ranked) rk.append(rk.length() == 0 ? "" : ", ").append(l).append(" (").append(Math.round(res.get(l).score())).append(")");
+        TvLog.i("tester", "ranking (plays on TV → steady → quality → steadiness → quick start): " + rk);
         p.done(res, ranked);
     }
 
@@ -268,7 +329,7 @@ final class Servers {
         String[] out = new String[ranked.size()];
         for (int k = 0; k < ranked.size(); k++) {
             StreamProbe.Result r = res.get(ranked.get(k));
-            out[k] = (k == 0 && r.ok ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
+            out[k] = (k == 0 && r.ok && r.tvOk ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
         }
         return out;
     }

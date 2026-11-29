@@ -268,6 +268,12 @@ public class BrowserActivity extends Activity {
         pagesBox = Ui.vbox(this);
         pagesBox.setTag("ch:box");
         box.addView(pagesBox);
+        TextView testMany = Ui.button(this, "⚡  Test channels' servers…", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { testChannelsDialog(); }
+        });
+        testMany.setTextSize(14);
+        testMany.setTag("ch:testmany");
+        box.addView(testMany, Ui.matchWrap(this, 8));
         TextView find = Ui.button(this, "🔍  Find channels on a website", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { findChannelsDialog(); }
         });
@@ -1486,8 +1492,8 @@ public class BrowserActivity extends Activity {
     static final long TV_WATCH_MS = 20000;
 
     /**
-     * After a channel's video went to the TV: if the TV says it can't play it (some streams the TV's player just
-     * can't), the next server is tried by itself. Stops watching once the TV plays, or after 20 seconds.
+     * After a channel's video went to the TV: if the TV says it can't play it within 20 seconds (some streams the TV's
+     * player can't, some fail a few seconds in), the next server is tried by itself.
      */
     private void watchTv(final Chromecast.Session s, final String url, final Chromecast.Device tv, final String[] ch, final String srv,
                          final java.util.Set<String> tried, final List<Servers.Server> servers) {
@@ -1499,7 +1505,7 @@ public class BrowserActivity extends Activity {
             @Override public void changed(Chromecast.State st) {
                 if (st != s.state) return;
                 if (gen != directGen || isFinishing() || !sent.equals(s.url)) { h.removeCallbacks(end); end.run(); return; }
-                if (st.error == null && "PLAYING".equals(st.playerState)) { h.removeCallbacks(end); end.run(); return; }
+                // Keeps watching even once it plays: some streams start, then fail a few seconds in.
                 if (st.error == null) return;
                 h.removeCallbacks(end);
                 end.run();
@@ -1597,6 +1603,51 @@ public class BrowserActivity extends Activity {
         Ui.toast(this, "Testing in the background. Carry on; the notification shows the result.");
         updateJob();
         renderPages();
+    }
+
+    /**
+     * Pick channels (or all of them) to test, one after another, in the background. The results list each channel's
+     * best server for the TV, with "Use best for all"; nothing starts playing.
+     */
+    void testChannelsDialog() {
+        final List<String[]> pages = Prefs.pages(this);
+        if (pages.isEmpty()) { Ui.toast(this, "Add channels first"); return; }
+        String[] items = new String[pages.size()];
+        final boolean[] on = new boolean[pages.size()];
+        for (int i = 0; i < pages.size(); i++) {
+            String saved = Prefs.channelServer(this, pages.get(i)[1]);
+            items[i] = "CH " + (i + 1) + " · " + pages.get(i)[0] + (saved == null ? "" : "  (now " + saved + ")");
+        }
+        final android.app.AlertDialog d = Ui.show(Ui.dialog(this).setTitle("Test which channels?")
+                .setMultiChoiceItems(items, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface di, int i, boolean checked) { on[i] = checked; }
+                })
+                .setPositiveButton("Test", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface di, int w) {
+                        List<String[]> pick = new ArrayList<>();
+                        for (int i = 0; i < on.length; i++) if (on[i]) pick.add(new String[]{pages.get(i)[1], "CH " + (i + 1)});
+                        if (pick.isEmpty()) { Ui.toast(BrowserActivity.this, "Pick at least one channel"); return; }
+                        ServerJobs.get(BrowserActivity.this).startMany(BrowserActivity.this, pick);
+                        Ui.toast(BrowserActivity.this, "Testing " + pick.size() + " channel" + (pick.size() == 1 ? "" : "s")
+                                + " in the background. Carry on; the notification shows the results.");
+                        updateJob();
+                        renderPages();
+                    }
+                })
+                .setNeutralButton("Select all", null)
+                .setNegativeButton("Cancel", null));
+        if (d == null) return;
+        // "Select all" / "Select none" without closing the list.
+        final android.widget.Button all = d.getButton(android.content.DialogInterface.BUTTON_NEUTRAL);
+        if (all != null) all.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean every = true;
+                for (boolean b : on) every &= b;
+                boolean to = !every;
+                for (int i = 0; i < on.length; i++) { on[i] = to; d.getListView().setItemChecked(i, to); }
+                all.setText(to ? "Select none" : "Select all");
+            }
+        });
     }
 
     // ------------------------------------------------------------------ find channels

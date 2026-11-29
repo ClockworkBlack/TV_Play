@@ -43,6 +43,10 @@ public class ChannelTest {
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
         ServerJobs.reset();
+        Servers.SECOND_LOOK_AFTER_MS = 300;
+        StreamProbe.REFRESH_MIN_MS = 200;
+        StreamProbe.REFRESH_MAX_MS = 400;
+        StreamProbe.forget();
     }
 
     @After public void tearDown() {

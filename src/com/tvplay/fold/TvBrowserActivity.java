@@ -237,6 +237,7 @@ public class TvBrowserActivity extends Activity {
                 if (CastMedia.classify(r.getUrl()) != null && r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
                 Servers.noteRequest(r);
                 noteMedia(r.getUrl());
+                if (castMode && !r.isForMainFrame()) sniffLater(r);
                 if (!adOn || r.isForMainFrame()) return null;
                 String host = r.getUrl().getHost();
                 if (host == null) return null;
@@ -254,6 +255,8 @@ public class TvBrowserActivity extends Activity {
                     if (!site.equals(currentSite)) pageSites.clear();
                     currentSite = site;
                     media.clear();
+                    sniffed.clear();
+                    synchronized (recent) { recent.clear(); }
                     h.post(new Runnable() { @Override public void run() { updateCastBar(); } });
                 }
             }
@@ -787,6 +790,61 @@ public class TvBrowserActivity extends Activity {
     void noteMedia(Uri u) {
         final CastMedia.Found f = CastMedia.classify(u);
         if (f == null) return;
+        noteFound(f, u);
+    }
+
+    // ------------------------------------------------------------------ streams whose address doesn't say so
+
+    private final java.util.ArrayDeque<Object[]> recent = new java.util.ArrayDeque<>();
+    private final java.util.Set<String> sniffed = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    private volatile long lastSegmentSniff;
+    private static final java.util.concurrent.ExecutorService SNIFF = java.util.concurrent.Executors.newFixedThreadPool(2);
+
+    /**
+     * Every request the page makes (background thread): addresses that look like video but don't say "m3u8" are
+     * checked by content, and when video pieces arrive without any known playlist, the page's recent requests are.
+     * Nothing is blocked here: this page plays as usual.
+     */
+    private void sniffLater(final WebResourceRequest r) {
+        Uri u = r.getUrl();
+        if (u.getHost() != null && AdBlock.isAdHost(u.getHost())) return;
+        if (StreamFinder.isSegment(u)) {
+            long now = SystemClock.uptimeMillis();
+            if (media.isEmpty() && now - lastSegmentSniff > 20000) {
+                lastSegmentSniff = now;
+                List<Object[]> l;
+                synchronized (recent) { l = new ArrayList<>(recent); }
+                java.util.Collections.reverse(l);
+                for (int i = 0; i < l.size() && i < 12; i++) sniff((String) l.get(i)[0], (java.util.Map<String, String>) l.get(i)[1]);
+            }
+            return;
+        }
+        if (CastMedia.classify(u) != null || !StreamSniff.candidate(r)) return;
+        java.util.Map<String, String> hd = r.getRequestHeaders() == null ? null : new java.util.HashMap<>(r.getRequestHeaders());
+        if (Servers.videoish(u)) { sniff(u.toString(), hd); return; }
+        synchronized (recent) {
+            recent.addLast(new Object[]{u.toString(), hd});
+            while (recent.size() > 30) recent.removeFirst();
+        }
+    }
+
+    private void sniff(final String url, final java.util.Map<String, String> headers) {
+        if (sniffed.size() > 60 || !sniffed.add(url)) return;
+        try {
+            SNIFF.execute(new Runnable() {
+                @Override public void run() {
+                    String kind = StreamSniff.kind(url, headers);
+                    if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
+                        TvLog.i("browser", "a playlist without a playlist address: " + TvLog.url(url));
+                        if (headers != null) lastStreamHeaders = headers;
+                        noteFound(new CastMedia.Found(url, StreamSniff.castType(kind)), Uri.parse(url));
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
+
+    void noteFound(final CastMedia.Found f, Uri u) {
         if (u.getHost() != null && AdBlock.isAdHost(u.getHost())) return; // video ads
         lastStream = f.url;
         lastStreamAt = SystemClock.uptimeMillis();

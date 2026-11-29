@@ -49,6 +49,10 @@ public class FinderTest {
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
         Chromecast.testSockets = SocketFactory.getDefault();
         ServerJobs.reset();
+        Servers.SECOND_LOOK_AFTER_MS = 300;
+        StreamProbe.REFRESH_MIN_MS = 200;
+        StreamProbe.REFRESH_MAX_MS = 400;
+        StreamProbe.forget();
         TvLog.init(app);
         TvLog.clear();
     }
@@ -282,7 +286,10 @@ public class FinderTest {
             boolean fromPage = ex.getRequestHeaders().getFirst("Referer") != null;
             // /tvok/: refuses a page Referer it doesn't expect (the real player is in another site's frame);
             // /pageonly/: refuses anything without the page's Referer (so the TV).
-            boolean refuse = p.startsWith("/tvok/") ? fromPage : p.startsWith("/pageonly/") && !fromPage;
+            boolean refuse = p.startsWith("/tvok/") || p.startsWith("/nocors/") ? fromPage : p.startsWith("/pageonly/") && !fromPage;
+            // The TV's player needs CORS: /tvok/ allows it, /nocors/ doesn't say.
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            if (p.startsWith("/tvok/") && origin != null) ex.getResponseHeaders().add("Access-Control-Allow-Origin", origin);
             byte[] body = p.endsWith(".m3u8") ? "#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXTINF:4,\nc.ts\n".getBytes() : new byte[150_000];
             if (refuse) body = "no".getBytes();
             ex.sendResponseHeaders(refuse ? 403 : 200, body.length);
@@ -303,7 +310,18 @@ public class FinderTest {
             StreamProbe.Result a = StreamProbe.measureForTv(base + "/tvok/index.m3u8", page);
             assertTrue(a.error, a.ok);
             assertTrue(a.tvOk);
-            assertTrue(a.summary().contains("plays on the TV"));
+            assertTrue(a.summary(), a.summary().contains("📺 plays on the TV"));
+            assertTrue("the TV's player is allowed", a.corsOk);
+            assertTrue(a.playsOnTv());
+            // Same server without the CORS permission: may not play on the TV, and ranks below.
+            StreamProbe.Result c = StreamProbe.measureForTv(base + "/nocors/index.m3u8", page);
+            assertTrue(c.ok);
+            assertTrue(c.tvOk);
+            assertFalse(c.corsOk);
+            assertFalse(c.playsOnTv());
+            assertTrue(c.summary(), c.summary().contains("may not play on the TV"));
+            assertTrue(c.details(), c.details().contains("CORS none"));
+            assertTrue(a.score() > c.score());
             assertNull(StreamProbe.tvRefuses(base + "/tvok/index.m3u8"));
             // Only the page's own request works: it can't play on the TV, and says so.
             StreamProbe.Result b = StreamProbe.measureForTv(base + "/pageonly/index.m3u8", page);

@@ -202,6 +202,8 @@ final class StreamFinder implements Servers.Page {
         lastStreamAt = 0;
         serverApplied = false;
         delivered = false;
+        sniffs.set(0);
+        silenced.set(0);
         web = newWebView();
         box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         TvLog.i("finder", (m == 1 ? "find" : m == 2 ? "servers" : m == 3 ? "test" : "links") + " " + TvLog.url(url));
@@ -254,18 +256,30 @@ final class StreamFinder implements Servers.Page {
                 Servers.noteRequest(r);
                 final CastMedia.Found f = CastMedia.classify(u);
                 if (f != null && (host == null || !AdBlock.isAdHost(host))) {
-                    if (r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
-                    lastStream = f.url;
-                    lastStreamAt = SystemClock.uptimeMillis();
-                    h.post(new Runnable() { @Override public void run() { if (g == generation) sawMedia(f); } });
+                    found(f, r, g);
                     // Playlists go through: blocking them kills the page's player, and then its server buttons do
                     // nothing. A whole video file is the sound itself, so that's stopped here.
                     if (CastMedia.MP4.equals(f.type) || CastMedia.WEBM.equals(f.type)) return gone();
                     return null;
                 }
+                if (r.isForMainFrame()) return null;
                 // The pieces of video and audio never load, so the hidden page stays silent and uses almost no
                 // data, while its player stays alive (it just keeps retrying) and can switch servers.
                 if (isSegment(u)) return gone();
+                // Addresses that don't say what they are: look at the content. A playlist is the stream (some sites
+                // hide it behind ".../m/<token>"); audio or video is refused, so nothing can play out loud here.
+                if (StreamSniff.candidate(r) && sniffs.incrementAndGet() <= MAX_SNIFFS) {
+                    String kind = StreamSniff.kind(u.toString(), r.getRequestHeaders());
+                    if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
+                        TvLog.i("finder", "a playlist without a playlist address: " + TvLog.url(u.toString()));
+                        found(new CastMedia.Found(u.toString(), StreamSniff.castType(kind)), r, g);
+                        return null; // the page fetches it itself, as before
+                    }
+                    if (StreamSniff.MEDIA.equals(kind)) {
+                        silenced.incrementAndGet();
+                        return gone();
+                    }
+                }
                 return null;
             }
             @Override public void onPageFinished(WebView v, String url) {
@@ -283,6 +297,20 @@ final class StreamFinder implements Servers.Page {
             }
         });
         return w;
+    }
+
+    /** Checked by content per page load at most (hidden page only). */
+    static final int MAX_SNIFFS = 80;
+    final java.util.concurrent.atomic.AtomicInteger sniffs = new java.util.concurrent.atomic.AtomicInteger();
+    /** Audio/video requests refused by content (they'd have made sound). */
+    final java.util.concurrent.atomic.AtomicInteger silenced = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A stream address seen on the hidden page (background thread). */
+    private void found(final CastMedia.Found f, WebResourceRequest r, final int g) {
+        if (r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
+        lastStream = f.url;
+        lastStreamAt = SystemClock.uptimeMillis();
+        h.post(new Runnable() { @Override public void run() { if (g == generation) sawMedia(f); } });
     }
 
     /** Video and audio pieces (not playlists): never needed here; blocking them keeps the hidden page silent. */

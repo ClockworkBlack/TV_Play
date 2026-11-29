@@ -424,6 +424,8 @@ final class Chromecast {
         private volatile int mediaSessionId = -1;
         private int requestId = 1;
         private volatile boolean loadSent;
+        /** The video whose playing / failing was already recorded in TvHistory (once each). */
+        private volatile String playedUrl, failedUrl;
         /** The web page this video came from (page casts), so you can go back to it. Never sent to the TV. */
         volatile String pageUrl;
 
@@ -465,6 +467,7 @@ final class Chromecast {
          */
         void switchTo(String newUrl, String newType) {
             TvLog.i("cast", "switch " + device.name + " to " + TvLog.url(newUrl));
+            checkSoon(newUrl, newType);
             if (closed || youtube()) return;
             url = newUrl;
             type = newType;
@@ -476,7 +479,7 @@ final class Chromecast {
             ownCommand(10000);
             if (transportId != null) {
                 loadSent = true;
-                send(transportId, NS_MEDIA, loadJson(newUrl, newType, NEUTRAL_TITLE, nextId(), 0));
+                sendLoad(newUrl, newType, 0);
             } else {
                 loadSent = false; // sent once the TV's player is up
             }
@@ -528,6 +531,7 @@ final class Chromecast {
         boolean isClosed() { return closed; }
 
         void start() {
+            if (!youtube()) checkSoon(url, type);
             Thread t = new Thread(new Runnable() { @Override public void run() { runLoop(); } }, "tvplay-cast");
             t.setDaemon(true);
             t.start();
@@ -613,7 +617,8 @@ final class Chromecast {
             else if ("MEDIA_STATUS".equals(t)) onMedia(j.optJSONArray("status"));
             else if ("LOAD_FAILED".equals(t) || "LOAD_CANCELLED".equals(t) || "INVALID_REQUEST".equals(t)) {
                 TvLog.w("cast", "the TV answered " + t + " code=" + j.optString("detailedErrorCode", "-") + " reason=" + j.optString("reason", "-")
-                        + " for " + TvLog.url(url));
+                        + " for " + TvLog.url(url) + " (told format " + StreamProbe.segmentFormat(url) + ")");
+                if (!youtube() && "LOAD_FAILED".equals(t) && !url.equals(failedUrl)) { failedUrl = url; TvHistory.failed(c, url, "LOAD_FAILED"); }
                 fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
             } else if ("LAUNCH_ERROR".equals(t)) {
                 fail("The TV wouldn't start its video player. Make sure Chromecast is on in the TV's settings.");
@@ -655,7 +660,7 @@ final class Chromecast {
                 loadSent = true;
                 ownCommand(10000);
                 // Neutral name: other phones on the Wi-Fi that look at the TV only see "TV Play", not the page you're watching.
-                send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+                sendLoad(url, type, resumeAt);
             }
             if (vol != null && ownVolume < 0 && transportId != null) {
                 ownVolume = state.volume;                 // the volume when your cast started
@@ -702,7 +707,7 @@ final class Chromecast {
                     resumeAt = predicted;
                     loadSent = true;
                     ownCommand(10000);
-                    send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+                    sendLoad(url, type, resumeAt);
                     changed();
                     return;
                 }
@@ -717,9 +722,17 @@ final class Chromecast {
                 }
             }
             if ("PLAYING".equals(ps) && own()) wanted = "PLAYING";
+            if ("PLAYING".equals(ps) && !youtube() && url != null && !url.equals(playedUrl)) {
+                playedUrl = url;
+                TvLog.i("cast", device.name + " is playing " + TvLog.url(url));
+                TvHistory.played(c, url);
+            }
             if ("IDLE".equals(ps)) {
                 String why = s.optString("idleReason");
-                if ("ERROR".equals(why)) TvLog.w("cast", "the TV's player stopped with an error (idleReason=ERROR) on " + TvLog.url(url));
+                if ("ERROR".equals(why)) {
+                    TvLog.w("cast", "the TV's player stopped with an error (idleReason=ERROR) on " + TvLog.url(url));
+                    if (!youtube() && !url.equals(failedUrl)) { failedUrl = url; TvHistory.failed(c, url, "player error"); }
+                }
                 if ("ERROR".equals(why)) fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
                 else if ("FINISHED".equals(why)) state.ended = true;
                 else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && youtube()) {
@@ -729,7 +742,7 @@ final class Chromecast {
                     resumeAt = predicted;
                     loadSent = true;
                     ownCommand(10000);
-                    send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+                    sendLoad(url, type, resumeAt);
                 } else if ("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) state.ended = true;
             }
             changed();
@@ -840,6 +853,57 @@ final class Chromecast {
             main.post(new Runnable() { @Override public void run() { close(false); } });
         }
 
+        static final long FORMAT_WAIT_MS = 2500;
+
+        /** Starts the quick check of an HLS stream (format, TV access) so it's ready by the time the TV asks. */
+        private void checkSoon(final String u, String t) {
+            if (u == null || t == null || !t.contains("mpegurl") || StreamProbe.inspected(u)) return;
+            Thread th = new Thread(new Runnable() { @Override public void run() { StreamProbe.inspect(u); } }, "tvplay-inspect");
+            th.setDaemon(true);
+            th.start();
+        }
+
+        /**
+         * LOAD for a page video, telling the TV the pieces' real format (it assumes TS; fMP4 streams fail without
+         * being told). Waits up to FORMAT_WAIT_MS for the check that started with the cast; in order with other messages.
+         */
+        private void sendLoad(final String u, final String t, final double at) {
+            checkSoon(u, t);
+            if (out.isShutdown()) return;
+            final String dest = transportId;
+            try {
+                out.execute(new Runnable() {
+                    @Override public void run() {
+                        if (t != null && t.contains("mpegurl")) {
+                            long until = System.nanoTime() + FORMAT_WAIT_MS * 1_000_000L;
+                            while (!StreamProbe.inspected(u) && System.nanoTime() < until && !closed) {
+                                try { Thread.sleep(50); } catch (InterruptedException e) { break; }
+                            }
+                        }
+                        String f = StreamProbe.segmentFormat(u);
+                        if (f != null) TvLog.i("cast", "telling the TV the pieces are " + f);
+                        writeNow(dest, NS_MEDIA, loadJson(u, t, NEUTRAL_TITLE, nextId(), at));
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            }
+        }
+
+        /** On the [out] thread: writes one message now. */
+        private void writeNow(String dest, String ns, String payload) {
+            if (os == null || dest == null) return;
+            try {
+                byte[] b = new Message("sender-0", dest, ns, payload).encode();
+                synchronized (Session.this) {
+                    os.write(new byte[]{(byte) (b.length >>> 24), (byte) (b.length >>> 16), (byte) (b.length >>> 8), (byte) b.length});
+                    os.write(b);
+                    os.flush();
+                }
+            } catch (IOException e) {
+                if (!closed) fail("Lost the connection to " + device.name + ".");
+            }
+        }
+
         private void send(final String dest, final String ns, final String payload) {
             if (out.isShutdown()) return;
             try {
@@ -886,7 +950,13 @@ final class Chromecast {
             JSONObject md = new JSONObject().put("metadataType", 0).put("title", title == null || title.isEmpty() ? "TV Play" : title);
             JSONObject media = new JSONObject().put("contentId", url).put("contentUrl", url)
                     .put("streamType", "BUFFERED").put("contentType", type).put("metadata", md);
-            if (type != null && type.contains("mpegurl")) media.put("hlsSegmentFormat", "ts");
+            if (type != null && type.contains("mpegurl")) {
+                // The TV's player assumes TS pieces; fMP4 (CMAF) and packed-audio streams must be named or they fail.
+                String f = StreamProbe.segmentFormat(url);
+                if ("fmp4".equals(f)) media.put("hlsSegmentFormat", "fmp4").put("hlsVideoSegmentFormat", "fmp4");
+                else if ("aac".equals(f)) media.put("hlsSegmentFormat", "aac");
+                else media.put("hlsSegmentFormat", "ts");
+            }
             return new JSONObject().put("type", "LOAD").put("requestId", requestId).put("media", media)
                     .put("autoplay", true).put("currentTime", Math.max(0, startAt)).toString();
         } catch (JSONException e) {

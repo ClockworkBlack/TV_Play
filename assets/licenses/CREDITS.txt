@@ -1,0 +1,51 @@
+TV Play - credits and licenses for the ad blocker
+=================================================
+
+TV Play's ad and pop-up blocking uses two community blocklists. They are included
+unmodified (assets/adhosts.txt and assets/popuphosts.txt) and the app refreshes them
+from the same addresses every few days. Thank you to their maintainers and contributors.
+
+
+1. StevenBlack/hosts  (assets/adhosts.txt)
+   https://github.com/StevenBlack/hosts
+   Unified hosts file (adware + malware), by Steven Black and contributors.
+   License: MIT, Copyright (c) 2026 Steven Black (full text: StevenBlack-hosts-LICENSE.txt)
+
+   The unified file merges these sources. Each source's own license applies to its data:
+
+   Source                                   License
+   ---------------------------------------  -------------------------------
+   Steven Black's ad-hoc list               MIT
+   AdAway (adaway.org)                      CC BY 3.0
+   FadeMind add.2o7Net                      MIT
+   FadeMind add.Dead                        MIT
+   FadeMind add.Risk                        MIT
+   FadeMind add.Spam                        MIT
+   Mitchell Krog - Badd Boyz Hosts          MIT
+   hostsVN (bigdargon)                      MIT
+   KADhosts (FiltersHeroes)                 CC BY-SA 4.0
+   minecraft-hosts (jamiemansfield)         CC0-1.0
+   MVPS hosts file (winhelp2002.mvps.org)   CC BY-NC-SA 4.0  (non-commercial)
+   Dan Pollock - someonewhocares.org        Non-commercial use with attribution
+   Tiuxo hostlist - ads                     CC BY 4.0
+   FadeMind UncheckyAds                     MIT
+   Peter Lowe - pgl.yoyo.org ad servers     No license stated; see pgl.yoyo.org
+
+   Source list and licenses as published in the StevenBlack/hosts readme:
+   https://github.com/StevenBlack/hosts#sources-of-hosts-data-unified-in-this-variant
+
+   Because two sources allow non-commercial use only, TV Play and these lists are
+   shared free of charge. If you distribute them commercially, check those terms first.
+
+
+2. HaGeZi DNS Blocklists - Pop-Up Ads  (assets/popuphosts.txt)
+   https://github.com/hagezi/dns-blocklists
+   By HaGeZi and contributors.
+   License: GNU General Public License v3.0 (full text: HaGeZi-dns-blocklists-LICENSE.txt)
+   The GPL-3.0 covers the list as published by HaGeZi; it is redistributed here
+   unmodified, with its license, as a separate file alongside TV Play.
+   Disclaimer: https://github.com/hagezi/dns-blocklists/blob/main/README.md#disclaimer
+
+
+Both lists come with no warranty: they may miss some ads or block a site by mistake.
+If that happens, use "Open blocked page" in TV Play, or report it to the list's project.

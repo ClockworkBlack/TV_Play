@@ -11,8 +11,6 @@ keystore/
 *.keystore
 *.p12
 
-# Third-party blocklists (fetched by scripts/fetch-blocklists.sh)
-assets/*.txt
 
 # Local / IDE
 local.properties

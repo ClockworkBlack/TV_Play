@@ -33,8 +33,8 @@ export ANDROID_HOME=/path/to/android-sdk
 ./build.sh                    # -> build/TVPlay.apk
 ```
 
-- The first build downloads the ad/pop-up blocklists into `assets/` (`scripts/fetch-blocklists.sh`). They are third-party
-  data and are not stored in this repo. If the download fails, the app fetches them itself on first use.
+- The ad/pop-up blocklists ship in `assets/`, unmodified, with their licenses (see [Credits](#credits)).
+  `scripts/fetch-blocklists.sh` updates them; the app also refreshes them itself every few days.
 - Signing: with no settings, `build.sh` creates a personal key in `keystore/` (git-ignored) with a random password.
   **Keep that folder**: Android only installs an update over an existing install if it's signed with the same key.
   To use your own key, set `TVPLAY_KEYSTORE`, `TVPLAY_KEY_ALIAS`, `TVPLAY_STORE_PASS` (and `TVPLAY_KEY_PASS` if different).
@@ -70,16 +70,22 @@ Settings stay on the phone and are excluded from cloud backup. See [SECURITY.md]
 
 ```
 AndroidManifest.xml, res/, src/   the app (plain Java, no libraries)
+assets/                           bundled blocklists + assets/licenses/ (credits and license texts)
 build.sh                          build + sign
-scripts/fetch-blocklists.sh       downloads the bundled blocklists
+scripts/fetch-blocklists.sh       updates the bundled blocklists
 tests/                            Robolectric tests (run-tests.sh, pom.xml for test libraries)
 ```
 
 ## Credits
 
-- Ad/tracker hosts: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT; see its readme for its sources' licenses).
-- Pop-up ad domains: [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0).
-  Check these licenses before distributing APKs that bundle the lists.
+The ad blocker uses two community blocklists, included unmodified with their licenses:
+
+- Ad/tracker hosts: [StevenBlack/hosts](https://github.com/StevenBlack/hosts) by Steven Black and contributors, MIT license.
+  It merges several sources with their own terms, two of them non-commercial only.
+- Pop-up ad domains: [HaGeZi DNS Blocklists](https://github.com/hagezi/dns-blocklists) by HaGeZi and contributors, GPL-3.0.
+
+Full credits, the source list and license texts: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `assets/licenses/`.
+In the app: **Tools → Credits & licenses**.
 
 Not affiliated with Samsung, Sony, Google or any emulator project. "DeX", "DualSense", "PlayStation" and
 "Chromecast" are trademarks of their owners.

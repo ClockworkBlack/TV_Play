@@ -782,7 +782,7 @@ public class SmokeTest {
         type.setText("street");
         type.setText("street racer");
         type.setText("street race");     // backspace
-        type.setText("street racer 3 🏈"); // emoji goes the JS way
+        type.setText("street racer 3 🎮"); // emoji goes the JS way
         idle(500);
         type.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         assertEquals("", type.getText().toString());

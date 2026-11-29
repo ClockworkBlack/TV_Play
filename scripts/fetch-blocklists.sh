@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Downloads the ad / pop-up blocklists bundled into the APK as a starting point.
-# The app refreshes them itself every few days (see AdBlock.java), from the same URLs.
+# Updates the ad / pop-up blocklists bundled into the APK (assets/), unmodified, from their projects.
+# The app also refreshes them itself every few days (see AdBlock.java), from the same URLs.
 #
-#   adhosts.txt     StevenBlack/hosts (unified hosts)   https://github.com/StevenBlack/hosts   (MIT; see its readme for its sources)
-#   popuphosts.txt  HaGeZi DNS blocklists (pop-up ads)   https://github.com/hagezi/dns-blocklists (GPL-3.0)
+#   adhosts.txt     StevenBlack/hosts (unified hosts)   https://github.com/StevenBlack/hosts    MIT (+ its sources' terms)
+#   popuphosts.txt  HaGeZi DNS blocklists (pop-up ads)   https://github.com/hagezi/dns-blocklists GPL-3.0
 #
-# These lists are not stored in this repository. Check their licenses before redistributing APKs that bundle them.
+# Credits and full license texts: THIRD_PARTY_NOTICES.md and assets/licenses/. Keep them with the lists.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)/assets"
 mkdir -p "$DIR"
@@ -21,6 +21,7 @@ fetch() {
     rm -f "$tmp"
     return 1
   fi
+  chmod 644 "$tmp"
   mv "$tmp" "$DIR/$out"
   echo "$out: $lines entries"
 }

@@ -346,6 +346,32 @@ public class ChromecastTest {
         bc.pause().stop().destroy();
     }
 
+    @Test public void credits_showListAuthorsAndFullLicenses() {
+        ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = mc.get();
+        ShadowLooper.idleMainLooper();
+        a.getWindow().getDecorView().findViewWithTag("tool:credits").performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        String credits = ((TextView) ((android.widget.ScrollView) d.findViewById(android.R.id.content).findViewWithTag("credits:text")).getChildAt(0)).getText().toString();
+        assertTrue(credits.contains("StevenBlack/hosts") && credits.contains("MIT"));
+        assertTrue(credits.contains("HaGeZi") && credits.contains("GNU General Public License v3.0"));
+        assertTrue("every unified source credited", credits.contains("AdAway") && credits.contains("someonewhocares") && credits.contains("MVPS"));
+        d.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.AlertDialog g = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        String gpl = ((TextView) ((android.widget.ScrollView) g.findViewById(android.R.id.content).findViewWithTag("credits:text")).getChildAt(0)).getText().toString();
+        assertTrue(gpl.contains("GNU GENERAL PUBLIC LICENSE") && gpl.contains("Version 3"));
+        assertTrue(gpl.length() > 30000);
+        g.dismiss();
+        assertTrue(Credits.read(a, Credits.MIT_STEVENBLACK).contains("Steven Black"));
+        mc.pause().stop().destroy();
+
+        ActivityController<BrowserActivity> bc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        assertNotNull("credits link in the browser remote", bc.get().getWindow().getDecorView().findViewWithTag("credits:link"));
+        bc.pause().stop().destroy();
+    }
+
     @Test public void unreachableTv_saysSo() throws Exception {
         ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
         int port = ss.getLocalPort();

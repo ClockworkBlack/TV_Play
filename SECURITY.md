@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Audit summary (version 2.2)
+## Audit summary (version 2.3)
 
 A review of the whole app before it was published. Fixed items are marked ✅; the rest are deliberate trade-offs.
 

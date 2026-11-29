@@ -28,7 +28,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 [ -f "$JAR" ] || { echo "Install the Android 36 platform (platforms;android-36)." >&2; exit 1; }
 OUT="$P/build"
 
-# Ad/pop-up blocklists are third-party data and aren't stored in this repo. Fetch them if missing;
+# Ad/pop-up blocklists ship in assets/ (see THIRD_PARTY_NOTICES.md). If they're missing, fetch them;
 # if that fails (offline), the app downloads them itself on first use.
 if [ ! -s "$P/assets/adhosts.txt" ] || [ ! -s "$P/assets/popuphosts.txt" ]; then
   "$P/scripts/fetch-blocklists.sh" || echo "!! Couldn't fetch blocklists; the app will download them on first use."

@@ -209,6 +209,11 @@ public class BrowserActivity extends Activity {
                 13, Ui.SUB, false);
         tip.setPadding(Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 4), 0);
         box.addView(tip);
+        TextView credits = Ui.text(this, "Ad blocking lists: StevenBlack/hosts (MIT) and HaGeZi (GPL-3.0). Credits & licenses ›", 13, Ui.FOCUS, false);
+        credits.setPadding(Ui.dp(this, 4), Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 8));
+        credits.setTag("credits:link");
+        credits.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Credits.show(BrowserActivity.this); } });
+        box.addView(credits);
         setContentView(scroll);
     }
 

@@ -90,7 +90,10 @@ final class Device {
 
     static String model() {
         String m = Build.MODEL == null ? "" : Build.MODEL;
-        if (m.toUpperCase(Locale.ROOT).startsWith("SM-F966")) return "Galaxy Z Fold7";
+        String u = m.toUpperCase(Locale.ROOT);
+        // Friendlier names for Samsung's foldables (model numbers look like SM-F9xx / SM-F7xx).
+        if (u.startsWith("SM-F9")) return "Galaxy Z Fold (" + m + ")";
+        if (u.startsWith("SM-F7")) return "Galaxy Z Flip (" + m + ")";
         return m;
     }
 }

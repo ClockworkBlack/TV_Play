@@ -25,7 +25,7 @@ final class Cast {
                         + "If you see “cast an app or your whole screen”, that's Smart View mirroring: the TV only copies the phone and nothing can keep playing while you use other apps. Cancel it and use the DeX tile. "
                         + "(Some versions offer “Switch to Samsung DeX” on the Smart View panel: tap that.)\n"
                         + "No DeX tile? Tap the pencil/edit button in quick settings and drag DeX in.\n\n"
-                        + "TV with Chromecast built in but no screen mirroring (many SmartCast / Google TV sets)? Wireless DeX can't connect to it. For videos, use TV Browser → 📡 Chromecast; for games use the cable.\n\n"
+                        + "TV with Chromecast built in but no screen mirroring (some smart TVs)? Wireless DeX can't connect to it. For videos, use TV Browser → 📡 Chromecast; for games use the cable.\n\n"
                         + "Wi-Fi adds a little delay. For games the cable is best; for videos and web pages wireless is fine. "
                         + "TV Play keeps wireless at 1080p 60 Hz so it stays smooth.\n\n"
                         + "Bluetooth can't send video. Use it for the PS5 controller (works the same wired or wireless) and to send sound to Bluetooth headphones or a speaker.")

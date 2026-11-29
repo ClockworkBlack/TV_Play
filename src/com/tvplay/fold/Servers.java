@@ -143,11 +143,19 @@ final class Servers {
         return VIDEOISH.matcher(u.getPath() == null ? "" : u.getPath()).find();
     }
 
+    /** When the driven page last asked for anything / for a frame (uptime ms). */
+    static volatile long lastRequestAt, lastFrameAt;
+    /** A server whose frames are still loading when the wait ends gets up to this long (slow connections). */
+    static final long MAX_WAIT_MS = 20000, RECLICK_AT_MS = 4000, STILL_LOADING_MS = 5000;
+
     /** Called for every request a driven page makes (any thread). */
     static void noteRequest(android.webkit.WebResourceRequest r) {
         if (r.isForMainFrame()) return;
         String accept = r.getRequestHeaders() == null ? null : r.getRequestHeaders().get("Accept");
         boolean frame = accept != null && accept.contains("text/html");
+        long nowUp = SystemClock.uptimeMillis();
+        lastRequestAt = nowUp;
+        if (frame) lastFrameAt = nowUp;
         String u = r.getUrl().toString();
         if (!frame && !VIDEOISH.matcher(r.getUrl().getPath() == null ? "" : r.getUrl().getPath()).find()) return;
         synchronized (seen) {
@@ -231,6 +239,15 @@ final class Servers {
         select(page, s);
         page.eval("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
         for (long at : PLAY_AT) h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped && page.lastStreamAt() <= switchedAt + SETTLE_MS) page.startVideo(); } }, at);
+        // The page didn't react at all (nothing requested since the click): click once more.
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (t.stopped || t.results.containsKey(s.label) || page.lastStreamAt() > switchedAt + SETTLE_MS) return;
+                if (lastRequestAt > switchedAt || s.label.equals(t.initialOf) && t.initialStream != null) return;
+                TvLog.i("tester", s.label + ": the page didn't react; clicking once more");
+                select(page, s);
+            }
+        }, RECLICK_AT_MS);
         h.post(new Runnable() {
             @Override public void run() {
                 if (t.stopped) return;
@@ -243,10 +260,15 @@ final class Servers {
                 else if (seen != null && seen.equals(t.previousStream) && now - switchedAt < WAIT_MS) seen = null;
                 final String url = seen;
                 if (url == null && now - switchedAt < WAIT_MS) { h.postDelayed(this, POLL_MS); return; }
+                // Its frames are still loading (a slow connection, a long chain of embeds): a little longer.
+                if (url == null && now - switchedAt < MAX_WAIT_MS && lastFrameAt > switchedAt && now - lastFrameAt < STILL_LOADING_MS) {
+                    h.postDelayed(this, POLL_MS);
+                    return;
+                }
                 if (url != null) t.previousStream = url;
                 if (url == null) {
                     StreamProbe.Result r = new StreamProbe.Result();
-                    r.error = "no video started in " + WAIT_MS / 1000 + " s";
+                    r.error = "no video started in " + (now - switchedAt) / 1000 + " s";
                     t.results.put(s.label, r);
                     TvLog.w("tester", s.label + ": " + r.error + " · loaded: " + seenSince(switchedAt));
                     next(page, servers, i + 1, t, h, p);

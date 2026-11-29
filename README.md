@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.3.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.3.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.4.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.4.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -103,6 +103,9 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   that the TV copes with; a whole image it doesn't. TV Play finds the video inside, the server tester says so
   ("📡 plays through your phone (its video is hidden inside images…)"), and such streams go through the phone from
   the start, unwrapped.
+- **Server tests on a slow connection or in the background:** a server whose page didn't react to the click is
+  clicked once more; one whose frames are still loading gets up to 20 s instead of 10; and the hidden page keeps
+  running at full priority while TV Play is in the background.
 - **Channel changes don't misfire:** after a switch the TV may still answer about the previous video (its old player
   id, a cancelled older request, its last error); none of that counts as the new channel failing any more.
 - **Your TV's refusals count per site:** a server the TV refused twice and never played (or the same site's other

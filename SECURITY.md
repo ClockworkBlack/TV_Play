@@ -55,6 +55,12 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.4
+
+- The hidden page (server tests, channel changes) asks Android to keep its renderer at normal priority while it is
+  out of sight (`setRendererPriorityPolicy(IMPORTANT, waivedWhenNotVisible=false)`), so background tests don't
+  stall. It still exists only while a test or channel change runs.
+
 ### Changed in 4.3
 
 - **Disguised video:** some servers put a real image (PNG, WebP) in front of each video piece. TV Play now reads the

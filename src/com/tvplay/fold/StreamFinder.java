@@ -243,6 +243,12 @@ final class StreamFinder implements Servers.Page {
         WebView w = new WebView(a);
         w.setTag("finder:web");
         w.setBackgroundColor(Color.BLACK);
+        // It works out of sight, also while TV Play is in the background (server tests): keep its page running.
+        try {
+            w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            w.onResume();
+            w.resumeTimers();
+        } catch (RuntimeException ignored) {}
         WebSettings ws = w.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);

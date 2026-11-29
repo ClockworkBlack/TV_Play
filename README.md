@@ -71,7 +71,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-49 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+51 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

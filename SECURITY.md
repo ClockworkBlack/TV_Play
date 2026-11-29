@@ -66,7 +66,8 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
   including YouTube). It names the TV TV Play casts to and opens Google's Google Home app (or its Play Store page) so
   you can turn off "Let others control your cast media". Nothing is sent anywhere; TV Play can't change that setting
   itself, only Google Home can. Casts TV Play starts are standard Cast sessions, so Google Home lists them like any other.
-  "Clear data → Chromecast" also resets the one-time tip.
+  "Clear data → Chromecast" also resets the one-time tip. The tip only shows on the phone screen, on a screen that
+  stays open (if a page closes after casting, the main screen or browser remote shows it while the cast plays).
 
 ### Changed in 2.7
 

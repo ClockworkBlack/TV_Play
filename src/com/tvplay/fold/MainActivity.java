@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         Chromecast.addListener(castListener);
+        GoogleHome.hintIfCasting(this); // once, if a cast started where the tip couldn't show
         if (onTv) TvQuality.apply(this, false);
         // Stay alive in the background (small notification) so the TV keeps working while you use other apps.
         if (Prefs.background(this) && Displays.findTv(this) != null) TvPlayService.start(this);

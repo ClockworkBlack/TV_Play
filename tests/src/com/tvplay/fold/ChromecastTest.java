@@ -287,6 +287,69 @@ public class ChromecastTest {
         c.pause().stop().destroy();
     }
 
+    static String message(android.app.Dialog d) {
+        return String.valueOf(shadowOf((android.app.AlertDialog) d).getMessage());
+    }
+
+    @Test public void googleHome_tipWaitsForAScreenThatStaysOpen_andIsInToolsAndPrivacy() throws Exception {
+        Prefs.sp(app).edit().remove(GoogleHome.HINT_PREF).commit();
+        final FakeTv tv = new FakeTv();
+        tv.start();
+
+        // Cast a page video from the TV Browser: the page closes once the TV plays it, so the tip must wait.
+        Intent i = new Intent(app, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/live")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        b.noteMedia(Uri.parse("https://cdn.x/live/master.m3u8"));
+        ShadowLooper.idleMainLooper();
+        b.getWindow().getDecorView().findViewWithTag("cc:bar").performClick();
+        ShadowLooper.idleMainLooper();
+        CastUi.lastFinder.add(new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+        android.app.AlertDialog picker = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        picker.getListView().performItemClick(null, 0, 0);
+        tv.next("LOAD");
+        assertTrue("page closed after casting", b.isFinishing());
+        assertFalse("tip not used up on a closing page", Prefs.sp(app).getBoolean(GoogleHome.HINT_PREF, false));
+        bc.pause().stop().destroy();
+
+        // The main screen shows it while the cast plays, naming the TV, once.
+        ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = mc.get();
+        ShadowLooper.idleMainLooper();
+        android.app.Dialog tip = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(tip.isShowing());
+        assertTrue(message(tip), message(tip).contains("“Test TV”") && message(tip).contains("Let others control your cast media"));
+        assertTrue(Prefs.sp(app).getBoolean(GoogleHome.HINT_PREF, false));
+        tip.dismiss();
+        mc.pause().resume();
+        ShadowLooper.idleMainLooper();
+        assertSame("only once", tip, org.robolectric.shadows.ShadowDialog.getLatestDialog());
+
+        // Tools → Find the TV in Google Home.
+        View tool = a.getWindow().getDecorView().findViewWithTag("tool:ghome");
+        assertNotNull(tool);
+        tool.performClick();
+        android.app.Dialog fromTools = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(tip, fromTools);
+        assertTrue(message(fromTools).contains("“Test TV”"));
+        fromTools.dismiss();
+
+        // Privacy & data → Google Home.
+        PrivacyTools.show(a);
+        android.app.AlertDialog priv = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        priv.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        android.app.Dialog fromPrivacy = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(priv, fromPrivacy);
+        assertTrue(message(fromPrivacy).contains("Recognition & sharing"));
+        fromPrivacy.dismiss();
+        Chromecast.stop();
+        mc.pause().stop().destroy();
+    }
+
     void installApp(String pkg, String label) {
         org.robolectric.shadows.ShadowPackageManager spm = shadowOf(app.getPackageManager());
         android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();

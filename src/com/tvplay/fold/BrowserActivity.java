@@ -239,6 +239,7 @@ public class BrowserActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Chromecast.addListener(castListener);
+        GoogleHome.hintIfCasting(this); // once, if a cast started where the tip couldn't show
         updateCast();
         renderPages();
         h.removeCallbacks(poll);

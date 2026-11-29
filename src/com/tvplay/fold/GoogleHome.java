@@ -58,8 +58,22 @@ final class GoogleHome {
     /** Shown once, the first time you cast, so the setting is easy to find. */
     static void hintOnce(Activity a) {
         if (Prefs.sp(a).getBoolean(HINT_PREF, false)) return;
+        // Only on a phone screen that stays open: a page that closes after casting, or a page on the TV, waits
+        // for the next screen (main screen or browser remote shows it while the cast plays).
+        if (a.isFinishing() || a.isDestroyed() || !onPhone(a)) return;
         Prefs.sp(a).edit().putBoolean(HINT_PREF, true).apply();
         show(a);
+    }
+
+    /** Shows the tip once while something TV Play started is casting. */
+    static void hintIfCasting(Activity a) {
+        Chromecast.Session s = Chromecast.session();
+        if (s != null && !s.isClosed()) hintOnce(a);
+    }
+
+    private static boolean onPhone(Activity a) {
+        android.view.Display d = a.getWindowManager().getDefaultDisplay();
+        return d == null || d.getDisplayId() == android.view.Display.DEFAULT_DISPLAY;
     }
 
     static boolean installed(Activity a) {

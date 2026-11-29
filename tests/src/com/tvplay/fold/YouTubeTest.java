@@ -185,6 +185,36 @@ public class YouTubeTest {
         assertTrue(result[0], result[0].startsWith("false") && result[0].contains("YouTube"));
     }
 
+    @Test public void firstYouTubeCast_showsGoogleHomeTip_onThePickerPage() throws Exception {
+        Prefs.sp(app).edit().remove(GoogleHome.HINT_PREF).commit();
+        tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Intent i = new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_YOUTUBE, true)
+                .putExtra(TvBrowserActivity.EXTRA_URL, TvBrowserActivity.YOUTUBE_HOME);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        WebView web = (WebView) SmokeTest.findType(b.getWindow().getDecorView(), WebView.class);
+        web.getWebViewClient().doUpdateVisitedHistory(web, "https://m.youtube.com/watch?v=dQw4w9WgXcQ", false);
+        b.getWindow().getDecorView().findViewWithTag("yt:play").performClick();
+        ShadowLooper.idleMainLooper();
+        CastUi.lastFinder.add(new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+        android.app.AlertDialog picker = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        picker.getListView().performItemClick(null, 0, 0);
+        assertEquals(YouTubeCast.APP, tv.next("LAUNCH").getString("appId"));
+        ShadowLooper.idleMainLooper();
+        android.app.Dialog tip = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(picker, tip);
+        assertTrue(tip.isShowing());
+        String m = String.valueOf(shadowOf((android.app.AlertDialog) tip).getMessage());
+        assertTrue(m, m.contains("“Test TV”") && m.contains("YouTube") && m.contains("Let others control your cast media"));
+        assertFalse("page stays open", b.isFinishing());
+        assertEquals("setPlaylist", nextCommand().get("req0__sc"));
+        tip.dismiss();
+        Chromecast.stop();
+        bc.pause().stop().destroy();
+    }
+
     @Test public void pickerUi_onAVideoPage_showsPlayAndQueue() {
         ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
         View open = rc.get().getWindow().getDecorView().findViewWithTag("yt:open");

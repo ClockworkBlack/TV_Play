@@ -26,6 +26,7 @@ final class CastUi {
             @Override public void picked(Chromecast.Device d) {
                 start(a, d, media, title);
                 if (started != null) started.run();
+                GoogleHome.hintOnce(a); // after [started], which may close the page
             }
         });
     }
@@ -87,7 +88,6 @@ final class CastUi {
         Prefs.endSession(a); // a video on the TV isn't a game session
         Chromecast.cast(a, d, media.url, media.type, title);
         Ui.toast(a, "Sending to " + d.name + "…");
-        GoogleHome.hintOnce(a);
     }
 
     /** Plays a YouTube video on a TV you pick (always asks which TV). [after] gets the result. */

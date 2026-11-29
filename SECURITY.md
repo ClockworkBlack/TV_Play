@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.0)
+## Review against OWASP MASVS v2.1 (TV Play 3.1)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.1
+
+- **Tap the cast's title to reopen its page.** The page address is kept in memory with the cast only (never saved,
+  never sent to the TV; the TV still gets only the neutral title "TV Play"). Only http(s) pages open. Reopening sends
+  nothing to the TV (tested), keeps the phone's copy muted (YouTube: paused), and never silently replaces another
+  page open in TV Play's browser: you choose TV Play or another browser app.
 
 ### Changed in 3.0
 

@@ -224,6 +224,7 @@ public class YouTubeTest {
         ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS);
         ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
         assertTrue(WatchActivity.canWatch());
+        assertEquals("tap the title: the video's YouTube page", "https://m.youtube.com/watch?v=dQw4w9WgXcQ", s.sourcePage());
         ActivityController<WatchActivity> c = Robolectric.buildActivity(WatchActivity.class).setup();
         WatchActivity a = c.get();
         assertNotNull(a.web);

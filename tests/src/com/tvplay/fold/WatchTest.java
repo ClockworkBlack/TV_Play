@@ -172,4 +172,68 @@ public class WatchTest {
         assertEquals(WatchActivity.class.getName(), shadowOf(mc.get()).getNextStartedActivity().getComponent().getClassName());
         mc.pause().stop().destroy();
     }
+
+    @Test public void castTitle_opensTheSourcePage_withoutTouchingTheTv() throws Exception {
+        // Cast a page video from the TV Browser.
+        Intent i = new Intent(app, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/watch/game-1")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        WebView web = (WebView) SmokeTest.findType(b.getWindow().getDecorView(), WebView.class);
+        web.getWebViewClient().doUpdateVisitedHistory(web, "https://streams.example/watch/game-1", false);
+        b.noteMedia(Uri.parse("https://cdn.x/live/master.m3u8"));
+        ShadowLooper.idleMainLooper();
+        b.getWindow().getDecorView().findViewWithTag("cc:bar").performClick();
+        ShadowLooper.idleMainLooper();
+        CastUi.lastFinder.add(new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+        ((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).getListView().performItemClick(null, 0, 0);
+        tv.next("LOAD");
+        final Chromecast.Session s = Chromecast.session();
+        assertEquals("https://streams.example/watch/game-1", s.pageUrl);
+        assertEquals("https://streams.example/watch/game-1", s.sourcePage());
+        bc.pause().stop().destroy(); // you closed the page; the TV keeps playing
+        ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
+
+        // In the remote, the cast's title says it opens the page; tapping it reopens the page on the phone.
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        ShadowLooper.idleMainLooper();
+        TextView status = (TextView) r.getWindow().getDecorView().findViewWithTag("cc:status");
+        assertTrue(status.getText().toString(), status.getText().toString().contains("Tap to open its page"));
+        assertTrue(status.isClickable());
+        tv.got.clear();
+        status.performClick();
+        Intent open = shadowOf(r).getNextStartedActivity();
+        assertEquals(TvBrowserActivity.class.getName(), open.getComponent().getClassName());
+        assertEquals("https://streams.example/watch/game-1", open.getStringExtra(TvBrowserActivity.EXTRA_URL));
+        assertTrue(open.getBooleanExtra(TvBrowserActivity.EXTRA_SOURCE, false));
+        assertTrue(open.getBooleanExtra(TvBrowserActivity.EXTRA_ON_PHONE, false));
+
+        // The reopened page stays quiet, and the TV got nothing.
+        ActivityController<TvBrowserActivity> again = Robolectric.buildActivity(TvBrowserActivity.class, open).setup();
+        assertTrue(again.get().castMode());
+        assertFalse(again.get().isFinishing());
+        ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        assertSame("same cast, untouched", s, Chromecast.session());
+        assertTrue(Chromecast.active());
+        for (org.json.JSONObject j : tv.got) assertTrue(j.toString(), "GET_STATUS".equals(j.optString("type")));
+
+        // Another page open in TV Play's browser: you choose, nothing is replaced silently.
+        WebView w2 = (WebView) SmokeTest.findType(again.get().getWindow().getDecorView(), WebView.class);
+        w2.getWebViewClient().doUpdateVisitedHistory(w2, "https://news.example/", false);
+        status.performClick();
+        assertNull("asks first", shadowOf(r).getNextStartedActivity());
+        android.app.AlertDialog ask = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(ask.isShowing());
+        ask.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("https://streams.example/watch/game-1", shadowOf(r).getNextStartedActivity().getStringExtra(TvBrowserActivity.EXTRA_URL));
+        assertTrue(BrowserActivity.samePage("https://a.example/x/#t", "https://a.example/x"));
+        assertFalse(BrowserActivity.samePage("https://a.example/x", "https://a.example/y"));
+        again.pause().stop().destroy();
+        rc.pause().stop().destroy();
+    }
 }

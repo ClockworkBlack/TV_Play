@@ -411,6 +411,11 @@ public class MainActivity extends Activity {
                     (cs.state.title.isEmpty() ? "Plays on the TV by itself. Tap Stop to end it." : cs.state.title)
                             + (cs.state.guardNote == null ? "" : "\n🛡 " + cs.state.guardNote), "⏹ Stop",
                     new View.OnClickListener() { @Override public void onClick(View v) { stopChromecast(); } }));
+            if (WatchActivity.canWatch()) {
+                card.addView(statusRow("st:watch", Ui.GREEN, "📱 Watch it on this phone too",
+                        "Check in from another room. Starts muted; the TV keeps playing either way.", "Watch",
+                        new View.OnClickListener() { @Override public void onClick(View v) { startActivity(WatchActivity.intent(MainActivity.this)); } }));
+            }
         }
 
         // TV

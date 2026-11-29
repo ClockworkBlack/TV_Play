@@ -460,6 +460,12 @@ public class BrowserActivity extends Activity {
         gh.setTextSize(14);
         gh.setTag("cc:home");
         castBox.addView(gh, Ui.matchWrap(this, 8));
+        TextView watch = Ui.button(this, "📱  Watch on this phone too", Ui.PRIMARY, new View.OnClickListener() {
+            @Override public void onClick(View v) { startActivity(WatchActivity.intent(BrowserActivity.this)); }
+        });
+        watch.setTextSize(15);
+        watch.setTag("cc:watch");
+        castBox.addView(watch, Ui.matchWrap(this, 10));
         LinearLayout r3 = Ui.hbox(this);
         TextView vid = ccButton(r3, "🎞  Switch video", new Runnable() { @Override public void run() { switchVideo(); } }, true);
         vid.setTag("cc:video");

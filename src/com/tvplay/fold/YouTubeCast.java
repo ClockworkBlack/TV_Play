@@ -45,6 +45,8 @@ final class YouTubeCast {
     // ------------------------------------------------------------------ links
 
     /** The video id in a YouTube link (watch, youtu.be, shorts, live, embed), or null. */
+    static boolean isId(String id) { return id != null && ID.matcher(id).matches(); }
+
     static String videoId(String url) {
         if (url == null) return null;
         Uri u;

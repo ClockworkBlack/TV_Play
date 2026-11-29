@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 2.9)
+## Review against OWASP MASVS v2.1 (TV Play 3.0)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,16 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.0
+
+- **Watch on phone** (`WatchActivity`, not exported). The phone plays the cast's own video address, the same one the
+  TV already got, so nothing new is sent to the TV and nothing about the TV is sent anywhere. Only `https://` addresses
+  play; DASH and anything else are refused with a message. It never takes audio focus, starts muted, and pauses its
+  copy when out of sight, so it doesn't use data in the background. YouTube casts open the same video on
+  m.youtube.com in a WebView with the TV Browser's hardening (no file or content access, no mixed content, Safe
+  Browsing, no geolocation, no third-party cookies) and navigation limited to youtube.com, google.com and gstatic.com
+  over HTTPS. Opening it never sends commands to the TV, and closing it never stops the cast (tested).
 
 ### Found and fixed in the 2.9 review
 

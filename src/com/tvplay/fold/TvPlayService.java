@@ -188,6 +188,9 @@ public class TvPlayService extends Service {
             nb.addAction(new Notification.Action.Builder(null, "⏹ Stop casting", service(6, ACTION_CC_STOP)).build());
             nb.addAction(new Notification.Action.Builder(null, "PAUSED".equals(cs.state.playerState) ? "Play" : "Pause",
                     service(5, ACTION_CC_PAUSE)).build());
+            if (WatchActivity.canWatch()) {
+                nb.addAction(new Notification.Action.Builder(null, "📱 Watch", activity(7, WatchActivity.class)).build());
+            }
             if (Build.VERSION.SDK_INT >= 31) nb.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
             nb.setContentIntent(activity(3, BrowserActivity.class));
             return nb.build();

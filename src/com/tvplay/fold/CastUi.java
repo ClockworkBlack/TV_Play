@@ -22,6 +22,18 @@ final class CastUi {
      * goes to a neighbour's or another room's TV by mistake. [started] runs once it's sent.
      */
     static void pick(final Activity a, final CastMedia.Found media, final String title, final Runnable started) {
+        pickTv(a, new TvPicked() {
+            @Override public void picked(Chromecast.Device d) {
+                start(a, d, media, title);
+                if (started != null) started.run();
+            }
+        });
+    }
+
+    interface TvPicked { void picked(Chromecast.Device d); }
+
+    /** The TV chooser on its own: always shows the list; [cb] gets the TV you tap. */
+    static void pickTv(final Activity a, final TvPicked cb) {
         final List<Chromecast.Device> shown = new ArrayList<>();
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(a, android.R.layout.simple_list_item_1, new ArrayList<String>());
         adapter.add("Looking for Chromecast TVs on your Wi-Fi…");
@@ -55,8 +67,8 @@ final class CastUi {
                 if (pos >= shown.size()) return;
                 Chromecast.Device d = shown.get(pos);
                 dlg[0].dismiss();
-                start(a, d, media, title);
-                if (started != null) started.run();
+                Chromecast.remember(a, d);
+                cb.picked(d);
             }
         });
         finder[0].start();
@@ -75,6 +87,30 @@ final class CastUi {
         Prefs.endSession(a); // a video on the TV isn't a game session
         Chromecast.cast(a, d, media.url, media.type, title);
         Ui.toast(a, "Sending to " + d.name + "…");
+    }
+
+    /** Plays a YouTube video on a TV you pick (always asks which TV). [after] gets the result. */
+    static void playYouTube(final Activity a, final String videoId, final String title, final Chromecast.YouTubeDone after) {
+        pickTv(a, new TvPicked() {
+            @Override public void picked(Chromecast.Device d) {
+                Prefs.endSession(a);
+                Ui.toast(a, "Opening YouTube on " + d.name + "…");
+                Chromecast.castYouTube(a, d, videoId, title, false, after);
+            }
+        });
+    }
+
+    /**
+     * Adds a YouTube video to the queue of the YouTube cast that's already playing; with none playing,
+     * it plays it instead (asking which TV).
+     */
+    static void queueYouTube(final Activity a, final String videoId, final String title, final Chromecast.YouTubeDone after) {
+        Chromecast.Session s = Chromecast.session();
+        if (s != null && !s.isClosed() && s.youtube() && s.screenId != null) {
+            Chromecast.castYouTube(a, s.device, videoId, title, true, after);
+        } else {
+            playYouTube(a, videoId, title, after);
+        }
     }
 
     static String clock(double s) {

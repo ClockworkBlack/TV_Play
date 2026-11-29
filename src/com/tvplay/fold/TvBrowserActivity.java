@@ -29,6 +29,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -51,6 +52,9 @@ public class TvBrowserActivity extends Activity {
 
     /** Opened from the Chromecast button: the page shows on the phone with a "Send to TV" bar. */
     static final String EXTRA_CAST = "com.tvplay.fold.CAST";
+    /** Opened to pick YouTube videos for the TV: phone layout of YouTube, with Play on TV / Add to TV queue. */
+    static final String EXTRA_YOUTUBE = "com.tvplay.fold.YOUTUBE";
+    static final String YOUTUBE_HOME = "https://m.youtube.com/";
 
     /** Told when the browser was sent to the TV but Android put it on the phone. */
     static volatile Runnable onLandedOnPhone;
@@ -174,7 +178,9 @@ public class TvBrowserActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         mobileUa = ws.getUserAgentString();
         desktopUa = desktopAgent(mobileUa);
-        ws.setUserAgentString(Prefs.desktopSite(this) ? desktopUa : mobileUa);
+        boolean ytPick = getIntent() != null && getIntent().getBooleanExtra(EXTRA_YOUTUBE, false);
+        // Picking YouTube videos on the phone: always the phone layout of YouTube.
+        ws.setUserAgentString(Prefs.desktopSite(this) && !ytPick ? desktopUa : mobileUa);
 
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -221,7 +227,14 @@ public class TvBrowserActivity extends Activity {
             @Override public void onPageCommitVisible(WebView v, String url) {
                 if (adOn) v.evaluateJavascript(AdBlock.COSMETIC_JS, null);
             }
+            @Override public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
+                // YouTube changes videos without loading a new page; this still fires.
+                pageUrl = url;
+                updateCastBar();
+            }
             @Override public void onPageFinished(WebView v, String url) {
+                pageUrl = url;
+                updateCastBar();
                 if (adOn) v.evaluateJavascript(AdBlock.COSMETIC_JS, null);
                 if (userLoadUntil == Long.MAX_VALUE) userLoadUntil = SystemClock.uptimeMillis() + 1500;
                 if (url != null && url.startsWith("http")) Prefs.setLastUrl(TvBrowserActivity.this, url);
@@ -313,6 +326,28 @@ public class TvBrowserActivity extends Activity {
         int m = Math.round(px(12));
         cbp.setMargins(m, m, m, Math.round(px(28)));
         root.addView(castBar, cbp);
+
+        // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
+        ytBar = new LinearLayout(this);
+        ytBar.setOrientation(LinearLayout.HORIZONTAL);
+        ytBar.setTag("yt:bar");
+        TextView ytPlay = ytButton("▶  Play on TV", 0xF0E53935, new View.OnClickListener() {
+            @Override public void onClick(View v) { youTube(false); }
+        });
+        ytPlay.setTag("yt:play");
+        TextView ytQueue = ytButton("＋  Add to TV queue", 0xE6161B22, new View.OnClickListener() {
+            @Override public void onClick(View v) { youTube(true); }
+        });
+        ytQueue.setTag("yt:queue");
+        ytBar.addView(ytPlay, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        qp.leftMargin = Math.round(px(10));
+        ytBar.addView(ytQueue, qp);
+        FrameLayout.LayoutParams ybp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        ybp.setMargins(m, m, m, Math.round(px(28)));
+        root.addView(ytBar, ybp);
+        ytBar.setVisibility(View.GONE);
         updateCastBar();
 
         setContentView(root);
@@ -439,6 +474,16 @@ public class TvBrowserActivity extends Activity {
 
     private void updateCastBar() {
         if (castBar == null) return;
+        String vid = castMode ? YouTubeCast.videoId(pageUrl) : null;
+        if (ytBar != null) ytBar.setVisibility(vid != null ? View.VISIBLE : View.GONE);
+        if (vid != null) { castBar.setVisibility(View.GONE); return; }
+        if (castMode && YouTubeCast.isYouTube(pageUrl)) {
+            // On YouTube but not on a video yet.
+            castBar.setVisibility(View.VISIBLE);
+            castBar.setText("▶  YouTube: tap a video, then “Play on TV”");
+            castBar.setBackground(Ui.round(this, 0xE6161B22, 16, 0xFFE53935, 1.5f));
+            return;
+        }
         boolean show = castMode && !Chromecast.active();
         castBar.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
@@ -447,6 +492,51 @@ public class TvBrowserActivity extends Activity {
         castBar.setBackground(Ui.round(this, ready ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));
         castBar.setEnabled(true);
     }
+
+    // ------------------------------------------------------------------ YouTube
+
+    private LinearLayout ytBar;
+    private volatile String pageUrl;
+    private boolean ytCasting;
+
+    String pageUrl() { return pageUrl; }
+
+    private TextView ytButton(String label, int color, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(16);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(Math.round(px(8)), Math.round(px(14)), Math.round(px(8)), Math.round(px(14)));
+        b.setBackground(Ui.round(this, color, 16, 0xFFE53935, 1.5f));
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    /** The YouTube video on this page (if any) to the TV: play now, or add to the queue. Keeps the page open for the next pick. */
+    void youTube(final boolean queue) {
+        String vid = YouTubeCast.videoId(pageUrl);
+        if (vid == null) return;
+        String t = titleForRemote().replaceAll("\\s*-\\s*YouTube$", "");
+        Chromecast.YouTubeDone done = new Chromecast.YouTubeDone() {
+            @Override public void done(boolean ok, String message) {
+                if (isFinishing()) return;
+                show(ok ? message + "  Pick another video to play or queue." : message, 4000);
+                if (ok) { ytCasting = true; h.removeCallbacks(pausePhone); h.post(pausePhone); }
+            }
+        };
+        if (queue) CastUi.queueYouTube(this, vid, t, done); else CastUi.playYouTube(this, vid, t, done);
+    }
+
+    /** While YouTube plays on the TV, keep the phone's copy of the page quiet so it doesn't play twice. */
+    private final Runnable pausePhone = new Runnable() {
+        @Override public void run() {
+            Chromecast.Session s = Chromecast.session();
+            if (!ytCasting || web == null || s == null || !s.youtube()) return;
+            web.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();v.muted=true;})", null);
+            h.postDelayed(this, 1500);
+        }
+    };
 
     private void castNow() {
         CastMedia.Found f = bestMedia();

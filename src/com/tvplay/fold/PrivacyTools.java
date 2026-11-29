@@ -25,7 +25,8 @@ final class PrivacyTools {
             + "Settings are left out of cloud backups (a phone-to-phone transfer you start yourself can copy them).\n\n"
             + "Network: TV Play never goes online on its own. It only connects when you use a feature: pages you open "
             + "(with the system's Google Safe Browsing checks), looking for Chromecast TVs on your Wi-Fi and sending videos to "
-            + "the one you pick, and the ad-blocking lists from GitHub when you tap “Update block list”.\n\n"
+            + "the one you pick, telling YouTube's TV service which video to play on your TV (when you use YouTube on the TV), "
+            + "and the ad-blocking lists from GitHub when you tap “Update block list”.\n\n"
             + "Controller Guard (optional accessibility service) only sees game-controller buttons during a TV session "
             + "and which app is in front. It never reads your screen's text or what you type, and keeps nothing.";
 

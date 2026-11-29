@@ -232,6 +232,26 @@ final class Chromecast {
         return s;
     }
 
+    interface YouTubeDone { void done(boolean ok, String message); }
+
+    /**
+     * Plays (or with [queue], adds to the queue) a YouTube video on [d] through the TV's YouTube app.
+     * Adding to the queue reuses the YouTube cast already running on that TV.
+     */
+    static Session castYouTube(Context c, Device d, final String videoId, String title, boolean queue, final YouTubeDone cb) {
+        Session old = session;
+        if (queue && old != null && !old.closed && old.youtube() && old.device.host.equals(d.host) && old.screenId != null) {
+            old.youTubeCommand(videoId, 0, true, cb);
+            return old;
+        }
+        if (old != null) old.close(true);
+        Session s = new Session(c.getApplicationContext(), d, YouTubeCast.APP, videoId, title, cb);
+        session = s;
+        s.start();
+        TvPlayService.start(c);
+        return s;
+    }
+
     static void stop() {
         Session s = session;
         if (s != null) s.close(true);
@@ -354,6 +374,13 @@ final class Chromecast {
         final Context c;
         final Device device;
         final String url, type, title;
+        final String appId;                 // MEDIA_APP for videos from a page, YouTubeCast.APP for YouTube
+        volatile String screenId;           // the TV YouTube app's screen id (YouTube only)
+        private volatile String ytVideo;    // YouTube video to start once the screen id is known
+        private volatile int ytStart;
+        private volatile String ytCurrent;  // what the TV's YouTube app reports playing
+        private volatile YouTubeDone ytDone;
+        private volatile YouTubeCast.Lounge lounge;
         final State state = new State();
         private final ExecutorService out = Executors.newSingleThreadExecutor();
         private final Handler main = new Handler(Looper.getMainLooper());
@@ -367,9 +394,63 @@ final class Chromecast {
 
         Session(Context c, Device d, String url, String type, String title) {
             this.c = c; this.device = d; this.url = url; this.type = type; this.title = title == null ? "" : title;
+            this.appId = MEDIA_APP;
             state.device = d.name;
             state.title = this.title;
             state.connecting = true;
+        }
+
+        /** A YouTube cast: the TV's YouTube app plays [videoId]; we keep control through Cast. */
+        Session(Context c, Device d, String appId, String videoId, String title, YouTubeDone cb) {
+            this.c = c; this.device = d; this.url = null; this.type = null; this.title = title == null ? "" : title;
+            this.appId = appId;
+            this.ytVideo = videoId;
+            this.ytDone = cb;
+            this.loadSent = true; // YouTube plays through its own service, not a Cast LOAD
+            state.device = d.name;
+            state.title = this.title;
+            state.connecting = true;
+        }
+
+        boolean youtube() { return YouTubeCast.APP.equals(appId); }
+
+        /** Plays or queues a YouTube video through YouTube's service (network: runs on its own thread). */
+        void youTubeCommand(final String videoId, final int startSec, final boolean queue, final YouTubeDone cb) {
+            final String screen = screenId;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    String msg;
+                    boolean ok = false;
+                    try {
+                        YouTubeCast.Lounge l = lounge;
+                        if (l == null) { l = YouTubeCast.connect(c, screen); lounge = l; }
+                        ownCommand(10000);
+                        try {
+                            if (queue) YouTubeCast.add(l, videoId); else YouTubeCast.play(l, videoId, startSec);
+                        } catch (IOException first) {
+                            l = YouTubeCast.connect(c, screen); // sessions expire; try once with a fresh one
+                            lounge = l;
+                            if (queue) YouTubeCast.add(l, videoId); else YouTubeCast.play(l, videoId, startSec);
+                        }
+                        if (!queue) { wanted = "PLAYING"; ytCurrent = videoId; }
+                        ok = true;
+                        msg = queue ? "Added to the TV's YouTube queue." : "Playing on " + device.name + ".";
+                    } catch (IOException | RuntimeException e) {
+                        msg = "YouTube on the TV didn't take the video (" + e.getMessage() + "). Try again; if it keeps failing, YouTube may have changed its TV service.";
+                    }
+                    final boolean fOk = ok;
+                    final String fMsg = msg;
+                    if (!fOk && !queue) { state.error = fMsg; changed(); }
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            if (cb != null) cb.done(fOk, fMsg);
+                            if (fOk) send(transportId, NS_MEDIA, "{\"type\":\"GET_STATUS\",\"requestId\":" + nextId() + "}");
+                        }
+                    });
+                }
+            }, "tvplay-youtube");
+            t.setDaemon(true);
+            t.start();
         }
 
         boolean isClosed() { return closed; }
@@ -383,6 +464,7 @@ final class Chromecast {
                     if (closed) return;
                     send("receiver-0", NS_HEART, "{\"type\":\"PING\"}");
                     if (transportId != null && mediaSessionId >= 0) mediaCommand("GET_STATUS", null);
+                    else if (transportId != null && youtube()) send(transportId, NS_MEDIA, "{\"type\":\"GET_STATUS\",\"requestId\":" + nextId() + "}");
                     main.postDelayed(this, 5000);
                 }
             };
@@ -394,7 +476,7 @@ final class Chromecast {
                 socket = open(device);
                 os = socket.getOutputStream();
                 send("receiver-0", NS_CONN, "{\"type\":\"CONNECT\",\"origin\":{}}");
-                send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + MEDIA_APP + "\",\"requestId\":" + nextId() + "}");
+                send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + appId + "\",\"requestId\":" + nextId() + "}");
                 DataInputStream in = new DataInputStream(socket.getInputStream());
                 while (!closed) {
                     int len = in.readInt();
@@ -439,6 +521,22 @@ final class Chromecast {
                 if ("PING".equals(t)) send(m.source, NS_HEART, "{\"type\":\"PONG\"}");
                 return;
             }
+            if (YouTubeCast.NS_MDX.equals(m.namespace)) {
+                String id = YouTubeCast.screenIdFrom(m.payload);
+                if (id != null && youtube()) {
+                    boolean first = screenId == null || !id.equals(screenId);
+                    screenId = id;
+                    if (first) lounge = null;
+                    String v = ytVideo;
+                    if (v != null) {
+                        ytVideo = null;
+                        YouTubeDone cb = ytDone;
+                        ytDone = null;
+                        youTubeCommand(v, ytStart, false, cb);
+                    }
+                }
+                return;
+            }
             if (NS_CONN.equals(m.namespace) && "CLOSE".equals(t)) {
                 if (m.source.equals(transportId)) { state.ended = true; state.playerState = "IDLE"; changed(); closeQuietly(); }
                 return;
@@ -463,7 +561,7 @@ final class Chromecast {
             JSONObject app = null;
             for (int i = 0; apps != null && i < apps.length(); i++) {
                 JSONObject a = apps.optJSONObject(i);
-                if (a != null && MEDIA_APP.equals(a.optString("appId"))) app = a;
+                if (a != null && appId.equals(a.optString("appId"))) app = a;
             }
             if (app == null) {
                 // Our player was closed on the TV: another phone stopped it or cast something else, or the TV remote's Back.
@@ -480,8 +578,10 @@ final class Chromecast {
             if (!tid.isEmpty() && !tid.equals(transportId)) {
                 transportId = tid;
                 send(tid, NS_CONN, "{\"type\":\"CONNECT\",\"origin\":{}}");
+                // YouTube: ask its app for the screen id that YouTube's service needs.
+                if (youtube()) send(tid, YouTubeCast.NS_MDX, YouTubeCast.mdxStatusRequest());
             }
-            if (transportId != null && !loadSent) {
+            if (transportId != null && !loadSent && !youtube()) {
                 loadSent = true;
                 ownCommand(10000);
                 // Neutral name: other phones on the Wi-Fi that look at the TV only see "TV Play", not the page you're watching.
@@ -517,8 +617,17 @@ final class Chromecast {
             state.timeAt = android.os.SystemClock.elapsedRealtime();
             JSONObject media = s.optJSONObject("media");
             if (media != null) state.duration = media.optDouble("duration", state.duration);
+            boolean newVideo = false;
+            if (youtube() && media != null) {
+                String vid = media.optString("contentId", null);
+                newVideo = vid != null && !vid.equals(ytCurrent);
+                if (vid != null) ytCurrent = vid;
+                JSONObject md = media.optJSONObject("metadata");
+                if (md != null && !md.optString("title").isEmpty()) state.title = md.optString("title");
+                if (newVideo) wasKnown = false; // the next video in the queue starts at 0:00; that's not a skip
+            }
             if (guard() && !own()) {
-                String playing = media == null ? null : media.optString("contentId", null);
+                String playing = media == null || youtube() ? null : media.optString("contentId", null);
                 if (playing != null && !playing.equals(url) && guardAllows("Another device put something else on. Switched back.")) {
                     resumeAt = predicted;
                     loadSent = true;
@@ -542,7 +651,9 @@ final class Chromecast {
                 String why = s.optString("idleReason");
                 if ("ERROR".equals(why)) fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
                 else if ("FINISHED".equals(why)) state.ended = true;
-                else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && guard() && !own()
+                else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && youtube()) {
+                    // YouTube switches videos (queue) this way; nothing to restore here.
+                } else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && guard() && !own()
                         && guardAllows("Another device stopped your cast. Started it again.")) {
                     resumeAt = predicted;
                     loadSent = true;
@@ -596,12 +707,13 @@ final class Chromecast {
         /** Our player was closed by someone else: start it again and continue where it was. */
         private void relaunch() {
             resumeAt = state.position();
+            if (youtube() && ytCurrent != null) { ytVideo = ytCurrent; ytStart = (int) resumeAt; }
             transportId = null;
             mediaSessionId = -1;
             state.playerState = ""; // "Starting on TV…" until it plays again
             loadSent = false;
             ownCommand(10000);
-            send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + MEDIA_APP + "\",\"requestId\":" + nextId() + "}");
+            send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + appId + "\",\"requestId\":" + nextId() + "}");
             changed();
         }
 

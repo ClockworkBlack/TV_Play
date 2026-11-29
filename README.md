@@ -22,6 +22,11 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
   **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
   changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
+- **YouTube on the TV without the YouTube app:** browse or search YouTube inside TV Play on the phone, then tap
+  **Play on TV** or **Add to TV queue** on any video; the page stays open for the next pick. The TV's own YouTube app
+  plays it (Chromecast TVs), and the remote's pause, skip, volume, stop and protection work as for other casts.
+  Pasting a YouTube link and tapping Chromecast works too. (Uses YouTube's TV-remote service, which isn't a public
+  API; if YouTube changes it, TV Play says so.)
 - **Wireless DeX:** with a Miracast TV, works like the cable. Explains why Smart View screen mirroring can't keep things
   playing in the background, and what to use instead.
 - **Picture check:** six test patterns for overscan, aspect ratio, colour, dark and bright detail, and sharpness.
@@ -62,8 +67,9 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-44 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV), the UI, and the security fixes (`SecurityTest`).
+48 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the UI,
+and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 
 ## Permissions and privacy
@@ -80,8 +86,9 @@ TV Play can also see which installed apps have a launcher icon, to offer them in
 
 TV Play has no accounts, analytics, ads or trackers, and sends nothing to the developer. It never goes online on its
 own: it only connects when you use a feature: the pages you open (with the system WebView's Google Safe Browsing
-checks), looking for Chromecast TVs on your Wi-Fi, sending a video to the TV you pick, and downloading the ad-blocking
-lists from GitHub (StevenBlack/hosts and HaGeZi) when you tap **Update block list**.
+checks), looking for Chromecast TVs on your Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
+your TV when you use YouTube on the TV, and downloading the ad-blocking lists from GitHub (StevenBlack/hosts and
+HaGeZi) when you tap **Update block list**.
 
 Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it
 (cookies and logins, site data, cache and history, saved lists, the last Chromecast TV). When a TV page's password box is

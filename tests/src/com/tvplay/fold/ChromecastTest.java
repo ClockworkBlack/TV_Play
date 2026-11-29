@@ -87,6 +87,7 @@ public class ChromecastTest {
         final LinkedBlockingQueue<JSONObject> got = new LinkedBlockingQueue<>();
         volatile String loadedUrl;
         volatile OutputStream out;
+        volatile String ytPlaying; // what the fake YouTube app is playing (set by the fake YouTube service)
         /** Plays "another phone on the Wi-Fi": sends the TV's status as if someone else changed it. */
         synchronized void push(String from, String ns, String json) throws Exception { send(new Chromecast.Message(from, "*", ns, json)); }
         synchronized void send(Chromecast.Message m) throws Exception { Chromecast.write(out, m); }
@@ -103,7 +104,19 @@ public class ChromecastTest {
                     if ("PING".equals(t)) continue;
                     if ("LOAD".equals(t)) loadedUrl = j.getJSONObject("media").getString("contentId"); // before the test can see it
                     got.add(j.put("_ns", m.namespace).put("_dest", m.dest));
-                    if ("LAUNCH".equals(t)) {
+                    if ("LAUNCH".equals(t) && YouTubeCast.APP.equals(j.optString("appId"))) {
+                        send(new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
+                                "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"volume\":{\"level\":0.4,\"controlType\":\"attenuation\"},"
+                                        + "\"applications\":[{\"appId\":\"233637DE\",\"sessionId\":\"ys\",\"transportId\":\"yt-1\"}]}}"));
+                    } else if ("getMdxSessionStatus".equals(t)) {
+                        send(new Chromecast.Message("yt-1", "sender-0", YouTubeCast.NS_MDX,
+                                "{\"type\":\"mdxSessionStatus\",\"data\":{\"screenId\":\"scr1\"}}"));
+                    } else if ("GET_STATUS".equals(t) && "yt-1".equals(m.dest)) {
+                        String v = ytPlaying;
+                        if (v != null) send(new Chromecast.Message("yt-1", "sender-0", Chromecast.NS_MEDIA,
+                                "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":7,\"playerState\":\"PLAYING\",\"currentTime\":5,"
+                                        + "\"media\":{\"contentId\":\"" + v + "\",\"duration\":200,\"metadata\":{\"title\":\"A YouTube video\"}}}]}"));
+                    } else if ("LAUNCH".equals(t)) {
                         send(new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
                                 "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"volume\":{\"level\":0.4,\"controlType\":\"attenuation\"},"
                                         + "\"applications\":[{\"appId\":\"CC1AD845\",\"sessionId\":\"s1\",\"transportId\":\"web-5\"}]}}"));

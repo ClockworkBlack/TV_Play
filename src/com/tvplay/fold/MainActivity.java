@@ -1017,6 +1017,9 @@ public class MainActivity extends Activity {
         t.add(tool("tool:setup", "🛠  Setup & fixes", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, SetupActivity.class)); }
         }));
+        t.add(tool("tool:youtube", "▶  YouTube on the TV", new View.OnClickListener() {
+            @Override public void onClick(View v) { BrowserActivity.openYouTube(MainActivity.this); }
+        }));
         t.add(tool("tool:privacy", "🔒  Privacy & data", new View.OnClickListener() {
             @Override public void onClick(View v) { PrivacyTools.show(MainActivity.this); }
         }));

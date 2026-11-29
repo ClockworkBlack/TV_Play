@@ -115,6 +115,11 @@ public class BrowserActivity extends Activity {
         TextView ccSub = Ui.text(this, "For TVs with Chromecast built in, no cable needed. The TV plays the video by itself, so your phone is free (even locked).", 12, Ui.DIM, false);
         ccSub.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), 0);
         box.addView(ccSub);
+        TextView yt = Ui.button(this, "▶  YouTube: pick videos for the TV", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { openYouTube(BrowserActivity.this); }
+        });
+        yt.setTag("yt:open");
+        box.addView(yt, Ui.matchWrap(this, 10));
         buildCastControls(box);
 
         LinearLayout row2 = Ui.hbox(this);
@@ -466,9 +471,29 @@ public class BrowserActivity extends Activity {
         castVolUp.setAlpha(st.fixedVolume ? 0.5f : 1f);
     }
 
+    /** YouTube inside TV Play on the phone: browse or search, then "Play on TV" / "Add to TV queue" on any video. */
+    static void openYouTube(android.app.Activity a) {
+        a.startActivity(new Intent(a, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .putExtra(TvBrowserActivity.EXTRA_YOUTUBE, true)
+                .putExtra(TvBrowserActivity.EXTRA_URL, TvBrowserActivity.YOUTUBE_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Ui.toast(a, "Pick a video, then tap “Play on TV” or “Add to TV queue”. No YouTube app needed.");
+    }
+
     /** The Chromecast button: send the video the page is playing; if no page is open yet, open it here first. */
     private void chromecast() {
+        // A YouTube link typed or pasted: straight to the TV's YouTube app, no page needed.
+        String typedYt = YouTubeCast.videoId(TvBrowserActivity.normalize(address.getText().toString()));
+        if (typedYt != null) {
+            CastUi.playYouTube(this, typedYt, "", new Chromecast.YouTubeDone() {
+                @Override public void done(boolean ok, String message) { Ui.toast(BrowserActivity.this, message); updateCast(); }
+            });
+            return;
+        }
         TvBrowserActivity b = TvBrowserActivity.current();
+        if (b != null && YouTubeCast.videoId(b.pageUrl()) != null) { b.youTube(false); return; }
         CastMedia.Found f = b == null ? null : b.bestMedia();
         if (f != null) {
             final TvBrowserActivity page = b;

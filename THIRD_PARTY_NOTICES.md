@@ -46,6 +46,13 @@ The list is redistributed unmodified, as a separate data file alongside TV Play,
 GPL-3.0 requires. The GPL-3.0 covers the list as HaGeZi publishes it; HaGeZi notes that some of its inputs
 have their own terms.
 
+## YouTube on the TV
+
+TV Play's own code talks to YouTube's TV-remote ("Lounge") service. No code was copied; the protocol steps follow
+what these open-source projects document: [ytlounge](https://pypi.org/project/ytlounge/) and
+[yttv](https://pypi.org/project/yttv/) (MIT), [ytcast](https://github.com/MarcoLucidi01/ytcast) and
+[casttube](https://github.com/ur1katz/casttube). YouTube is a trademark of Google LLC; TV Play isn't affiliated with it.
+
 ## No warranty
 
 Both lists are provided "as is", without warranty. They may miss some ads or block a site by mistake.

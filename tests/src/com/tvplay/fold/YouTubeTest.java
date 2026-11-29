@@ -215,6 +215,27 @@ public class YouTubeTest {
         bc.pause().stop().destroy();
     }
 
+    @Test public void watchOnPhone_opensTheSameVideoOnYouTubesMobileSite() throws Exception {
+        tv = new ChromecastTest.FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.castYouTube(app, new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                "dQw4w9WgXcQ", "", false, null);
+        assertEquals("setPlaylist", nextCommand().get("req0__sc"));
+        ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS);
+        ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
+        assertTrue(WatchActivity.canWatch());
+        assertEquals("tap the title: the video's YouTube page", "https://m.youtube.com/watch?v=dQw4w9WgXcQ", s.sourcePage());
+        ActivityController<WatchActivity> c = Robolectric.buildActivity(WatchActivity.class).setup();
+        WatchActivity a = c.get();
+        assertNotNull(a.web);
+        assertNull(a.video);
+        String url = shadowOf(a.web).getLastLoadedUrl();
+        assertTrue(url, url.startsWith("https://m.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assertFalse(a.web.getSettings().getAllowFileAccess());
+        assertTrue(a.muted);
+        c.pause().stop().destroy();
+    }
+
     @Test public void pickerUi_onAVideoPage_showsPlayAndQueue() {
         ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
         View open = rc.get().getWindow().getDecorView().findViewWithTag("yt:open");

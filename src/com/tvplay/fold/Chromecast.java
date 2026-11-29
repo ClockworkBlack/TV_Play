@@ -423,6 +423,18 @@ final class Chromecast {
         private volatile int mediaSessionId = -1;
         private int requestId = 1;
         private volatile boolean loadSent;
+        /** The web page this video came from (page casts), so you can go back to it. Never sent to the TV. */
+        volatile String pageUrl;
+
+        /** The page this cast came from: the page you cast from, or the YouTube video's page. Null if unknown. */
+        String sourcePage() {
+            if (youtube()) {
+                String v = youTubeVideo();
+                return YouTubeCast.isId(v) ? "https://m.youtube.com/watch?v=" + v : null;
+            }
+            String p = pageUrl;
+            return p != null && (p.startsWith("https://") || p.startsWith("http://")) ? p : null;
+        }
 
         Session(Context c, Device d, String url, String type, String title) {
             this.c = c; this.device = d; this.url = url; this.type = type; this.title = title == null ? "" : title;

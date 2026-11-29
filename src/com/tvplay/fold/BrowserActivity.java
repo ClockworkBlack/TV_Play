@@ -420,6 +420,10 @@ public class BrowserActivity extends Activity {
         castBox.setTag("cc:box");
         castBox.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
         castStatus = Ui.text(this, "", 15, Ui.GREEN, true);
+        castStatus.setTag("cc:status");
+        castStatus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openSource(); }
+        });
         castBox.addView(castStatus);
         LinearLayout r1 = Ui.hbox(this);
         castPause = ccButton(r1, "⏸  Pause", new Runnable() { @Override public void run() { Chromecast.Session s = Chromecast.session(); if (s != null) s.togglePause(); } }, true);
@@ -460,6 +464,12 @@ public class BrowserActivity extends Activity {
         gh.setTextSize(14);
         gh.setTag("cc:home");
         castBox.addView(gh, Ui.matchWrap(this, 8));
+        TextView watch = Ui.button(this, "📱  Watch on this phone too", Ui.PRIMARY, new View.OnClickListener() {
+            @Override public void onClick(View v) { startActivity(WatchActivity.intent(BrowserActivity.this)); }
+        });
+        watch.setTextSize(15);
+        watch.setTag("cc:watch");
+        castBox.addView(watch, Ui.matchWrap(this, 10));
         LinearLayout r3 = Ui.hbox(this);
         TextView vid = ccButton(r3, "🎞  Switch video", new Runnable() { @Override public void run() { switchVideo(); } }, true);
         vid.setTag("cc:video");
@@ -492,9 +502,61 @@ public class BrowserActivity extends Activity {
             });
             return;
         }
+        final String page = s.pageUrl;
         CastUi.pick(this, new CastMedia.Found(s.url, s.type), s.title, new Runnable() {
-            @Override public void run() { updateCast(); }
+            @Override public void run() {
+                Chromecast.Session now = Chromecast.session();
+                if (now != null && now.pageUrl == null) now.pageUrl = page; // same video, so same page
+                updateCast();
+            }
         });
+    }
+
+    /**
+     * Opens the page the cast came from on the phone. Nothing is sent to the TV: the cast keeps playing as it is.
+     * If TV Play's browser already shows another page (maybe on the TV), you choose: replace it, or another browser app.
+     */
+    void openSource() {
+        Chromecast.Session s = Chromecast.session();
+        final String src = s == null ? null : s.sourcePage();
+        if (src == null) return;
+        TvBrowserActivity cur = TvBrowserActivity.current();
+        if (cur != null && !cur.isFinishing() && cur.pageUrl() != null && !samePage(src, cur.pageUrl())) {
+            Ui.show(Ui.dialog(this).setTitle("Open the cast's page")
+                    .setMessage("TV Play's browser is showing another page. The cast on the TV keeps playing either way.")
+                    .setPositiveButton("Open in TV Play", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) { openSourceHere(src); }
+                    })
+                    .setNeutralButton("Other browser", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int w) {
+                            if (!AudioCheck.start(BrowserActivity.this, new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(src)))) {
+                                Ui.toast(BrowserActivity.this, "No other browser app found.");
+                            }
+                        }
+                    })
+                    .setNegativeButton("Cancel", null));
+            return;
+        }
+        openSourceHere(src);
+    }
+
+    private void openSourceHere(String src) {
+        startActivity(new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, src)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .putExtra(TvBrowserActivity.EXTRA_SOURCE, true));
+    }
+
+    static boolean samePage(String a, String b) {
+        return strip(a).equals(strip(b));
+    }
+
+    private static String strip(String u) {
+        String s = u == null ? "" : u;
+        int h = s.indexOf('#');
+        if (h >= 0) s = s.substring(0, h);
+        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
 
     /** Another video or server from the page you cast from, to the same TV. */
@@ -525,7 +587,10 @@ public class BrowserActivity extends Activity {
         String time = st.duration > 0 ? "  ·  " + CastUi.clock(st.position()) + " / " + CastUi.clock(st.duration)
                 : ("PLAYING".equals(st.playerState) && st.position() > 0 ? "  ·  " + CastUi.clock(st.position()) : "");
         setIfChanged(castStatus, "📡  Chromecast: " + st.text() + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time
-                + (st.guardNote == null ? "" : "\n🛡 " + st.guardNote));
+                + (st.guardNote == null ? "" : "\n🛡 " + st.guardNote)
+                + (s.sourcePage() == null ? "" : "\n🔗 Tap to open its page (the TV keeps playing)"));
+        castStatus.setClickable(s.sourcePage() != null);
+        castStatus.setFocusable(s.sourcePage() != null);
         setIfChanged(castGuard, Chromecast.guardOn(this) ? "🛡  Protected from other devices: On" : "🛡  Protected from other devices: Off");
         castStatus.setTextColor(st.error != null ? Ui.YELLOW : Ui.GREEN);
         setIfChanged(castPause, "PAUSED".equals(st.playerState) ? "▶  Play" : "⏸  Pause");

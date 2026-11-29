@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tvplay.fold"
-    android:versionCode="20"
-    android:versionName="2.9">
+    android:versionCode="22"
+    android:versionName="3.1">
 
     <!-- Rumble test for the controller. -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -140,6 +140,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a game or web page running on a connected TV while the user uses other apps" />
         </service>
+
+        <!-- "Watch on phone": the cast's video on the phone too, in a small window if you like. Not exported. -->
+        <activity
+            android:name=".WatchActivity"
+            android:exported="false"
+            android:theme="@style/BlackTheme"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.tvplay.fold.watch"
+            android:excludeFromRecents="true"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
 
         <activity
             android:name=".SetupActivity"

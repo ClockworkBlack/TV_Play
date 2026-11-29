@@ -47,6 +47,14 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   plays it (Chromecast TVs), and the remote's pause, skip, volume, stop and protection work as for other casts.
   Pasting a YouTube link and tapping Chromecast works too. (Uses YouTube's TV-remote service, which isn't a public
   API; if YouTube changes it, TV Play says so.)
+- **Watch on phone:** while something plays on the Chromecast TV, tap **📱 Watch on this phone too** (main screen,
+  browser remote or notification) to see it on the phone as well, for example to check in from another room. It
+  starts muted, stays within a few seconds of the TV, pauses and switches video with it, and shrinks to a small
+  picture-in-picture window when you leave. The phone streams its own copy (so it uses data and battery while open);
+  the TV keeps playing whatever you do, and closing it never stops the TV. Works for page videos (HLS, MP4, WebM) and
+  YouTube casts; DASH-only streams can't play on the phone's built-in player, which it says.
+- **Back to the page:** tap the cast's title in the browser remote to reopen the page the video came from (or the
+  YouTube video's page) on the phone. The TV keeps playing untouched, and the phone's copy of the video stays muted.
 - **Wireless DeX:** with a Miracast TV, works like the cable. Explains why Smart View screen mirroring can't keep things
   playing in the background, and what to use instead.
 - **Picture check:** six test patterns for overscan, aspect ratio, colour, dark and bright detail, and sharpness.
@@ -87,8 +95,8 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-69 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, the UI,
+77 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 

@@ -40,7 +40,7 @@ public class BrowserActivity extends Activity {
     private TextView desktopBtn, adBtn, adInfo, blockedBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
-    private TextView castStatus, castPause, castVolDown, castVolUp;
+    private TextView castStatus, castPause, castVolDown, castVolUp, castGuard;
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State s) { updateCast(); }
     };
@@ -399,6 +399,23 @@ public class BrowserActivity extends Activity {
         }, false);
         stop.setTag("cc:stop");
         castBox.addView(r2, Ui.matchWrap(this, 8));
+        castGuard = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !Chromecast.guardOn(BrowserActivity.this);
+                Chromecast.setGuard(BrowserActivity.this, on);
+                Ui.toast(BrowserActivity.this, on ? "Protected: pauses, skips, stops and volume changes from other devices are undone."
+                        : "Protection off: other devices on the Wi-Fi can control this cast.");
+                updateCast();
+            }
+        });
+        castGuard.setTextSize(14);
+        castGuard.setTag("cc:guard");
+        castBox.addView(castGuard, Ui.matchWrap(this, 8));
+        TextView tvTip = Ui.text(this, "While protected, pause and skip with TV Play: changes from anywhere else, including the TV's own remote, are undone. "
+                + "Other phones can still see that something is casting (shown as “TV Play”). To hide your casts from them too: "
+                + "Google Home app → your TV → Settings → Recognition & sharing → turn off “Let others control your cast media”.", 12, Ui.SUB, false);
+        tvTip.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), 0);
+        castBox.addView(tvTip);
         TextView sw = Ui.button(this, "📺  Switch TV", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { switchTv(); }
         });
@@ -440,7 +457,9 @@ public class BrowserActivity extends Activity {
         Chromecast.State st = s.state;
         String time = st.duration > 0 ? "  ·  " + CastUi.clock(st.position()) + " / " + CastUi.clock(st.duration)
                 : ("PLAYING".equals(st.playerState) && st.position() > 0 ? "  ·  " + CastUi.clock(st.position()) : "");
-        setIfChanged(castStatus, "📡  Chromecast: " + st.text() + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time);
+        setIfChanged(castStatus, "📡  Chromecast: " + st.text() + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time
+                + (st.guardNote == null ? "" : "\n🛡 " + st.guardNote));
+        setIfChanged(castGuard, Chromecast.guardOn(this) ? "🛡  Protected from other devices: On" : "🛡  Protected from other devices: Off");
         castStatus.setTextColor(st.error != null ? Ui.YELLOW : Ui.GREEN);
         setIfChanged(castPause, "PAUSED".equals(st.playerState) ? "▶  Play" : "⏸  Pause");
         castVolDown.setAlpha(st.fixedVolume ? 0.5f : 1f);

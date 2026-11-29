@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 2.5)
+## Review against OWASP MASVS v2.1 (TV Play 2.6)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -26,7 +26,7 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 | **CRYPTO-1** Strong, current cryptography | ➖ | No custom cryptography. Network encryption is the platform's TLS. |
 | **CRYPTO-2** Key management | ➖ | No keys in the app. Signing keys are kept out of the repository; `build.sh` creates a 3072-bit RSA key with a random password (or uses yours) and signs with APK Signature Scheme v3. |
 | **AUTH-1/2/3** Authentication | ➖ | No accounts, logins or local lock. Website logins are handled by the sites themselves. |
-| **NETWORK-1** Secures all network traffic | ⚠️ | `network_security_config.xml`: encrypted traffic only (the TV Browser follows it too) and only the system's trusted certificates, so certificates installed by a user or a device-management profile aren't trusted. HTTPS pages can't load plain-HTTP parts. **Trade-off:** Chromecast's protocol uses device certificates no public authority signs, so the Cast connection can't verify the TV's identity (same as other open-source Cast senders). Mitigation: TV Play only connects to local-network addresses, and only sends the video address. |
+| **NETWORK-1** Secures all network traffic | ⚠️ | `network_security_config.xml`: encrypted traffic only (the TV Browser follows it too) and only the system's trusted certificates, so certificates installed by a user or a device-management profile aren't trusted. HTTPS pages can't load plain-HTTP parts. **Trade-off:** Chromecast's protocol uses device certificates no public authority signs, so the Cast connection can't verify the TV's identity (same as other open-source Cast senders). Mitigation: TV Play only connects to local-network addresses, and only sends the video address under the neutral name "TV Play". Casts are protected from other devices on the Wi-Fi (see "Changed in 2.6"). |
 | **NETWORK-2** Identity pinning for the developer's own endpoints | ➖ | There are none. The only fixed endpoint is the public blocklists on GitHub over HTTPS, downloaded only when you tap **Update block list**, and validated (size, entry count, atomic replace). |
 | **PLATFORM-1** Uses IPC securely | ✅ | Only the launcher screen and home-screen shortcut / Quick Settings targets are exported, and none of them read data from the calling app. The accessibility service and tile need system-only permissions. The web page, background service and internal screens aren't exported. All `PendingIntent`s are immutable and explicit. No content providers or broadcast receivers. Game files are only shared with an emulator (read-only grant) when you picked them yourself. |
 | **PLATFORM-2** Uses WebViews securely | ⚠️ | No JavaScript bridge. File and content access off. Safe Browsing on (default). Bad certificates refused (default). Camera, microphone and location requests denied; only protected-video (DRM) playback allowed. Downloads blocked. Only `http`/`https`/`about` navigation (no `intent:`, `market:` or `data:`). Never shown over the phone's lock screen. Text typed from the phone is passed to pages as an escaped string. **Trade-off:** JavaScript and third-party cookies are on, because video sites need them. |
@@ -60,6 +60,18 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 5. Emulator game list wasn't bounded → limits on count, location type and length.
 6. APKs carried an unnecessary old-style v1 (JAR) signature → modern v3 signature only (Android 11+ never uses v1).
 
+### Changed in 2.6
+
+- **Chromecast protection from other devices** (on by default, switch in the browser remote): other phones on the same
+  Wi-Fi can talk to the TV directly. TV Play now watches its cast and undoes what it didn't ask for: pauses, plays, skips,
+  volume and mute changes, another video put into the player, or another app taking over the TV (it restarts the cast
+  where it was). It gives up after 6 undos in a minute so it never fights another app forever. While on, pauses from the
+  TV's own remote are undone too, so pause with TV Play.
+- The page's name is no longer sent to the TV; other phones see "TV Play".
+- Limit: the Cast protocol lets any device on the Wi-Fi see that something is casting and, with effort, the video's
+  address. To keep other phones out completely: in the Google Home app turn off "Let others control your cast media"
+  for the TV, and keep other people's phones off your Wi-Fi or on a guest network.
+
 ### Changed in 2.5
 
 - Ad-blocking lists are updated **only** when you tap **Update block list**; there are no automatic downloads.
@@ -73,6 +85,9 @@ addresses, blocklist size cap, cloud backups.
 - **Chromecast identity:** someone already on your Wi-Fi could pretend to be a TV and receive what you cast
   (a video address, which may include a sign-in token for that video). Fully verifying Cast devices needs
   Google's device-authentication chain, which TV Play doesn't implement.
+- **Chromecast is shared by design:** any device on the same Wi-Fi can see a cast and send commands to the TV.
+  TV Play undoes those commands (see 2.6) but can't stop them from being sent; the Google Home setting and network
+  separation above can.
 - **Exported shortcut screens:** another app could open "Fix controller", "Test controller", "TV Browser" or
   "Stop Chromecast" (the home-screen shortcuts). None of them accept data, so the most it could do is bring the game back to the front or stop a cast.
   They stay exported so home-screen shortcuts keep working on every launcher.
@@ -90,6 +105,7 @@ addresses, blocklist size cap, cloud backups.
 
 ### How to check
 
-- `tests/run-tests.sh` runs 42 tests, including `SecurityTest` (password masking, clear data, network policy,
-  lock-screen notification, untrusted input limits, no automatic list updates) and the earlier security tests in `ChromecastTest`.
+- `tests/run-tests.sh` runs 44 tests, including `SecurityTest` (password masking, clear data, network policy,
+  lock-screen notification, untrusted input limits, no automatic list updates) and the Chromecast security tests in
+  `ChromecastTest` (local-network only, protection from other devices against a fake TV, no endless fights).
 - Android lint with its security checks reports no errors.

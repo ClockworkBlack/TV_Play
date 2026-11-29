@@ -176,10 +176,13 @@ final class Chromecast {
 
     /** What the TV is doing, for the remote and the notification. */
     static final class State {
-        String device = "", title = "", playerState = "", error;
-        boolean connecting, ended, fixedVolume;
-        double currentTime, duration, volume = -1;
-        long timeAt;
+        // Written by the connection thread, read by the screen: volatile so both always see the latest.
+        volatile String device = "", title = "", playerState = "", error;
+        volatile boolean connecting, ended, fixedVolume;
+        /** Last thing the guard undid, e.g. "Undid a pause from another device". */
+        volatile String guardNote;
+        volatile double currentTime, duration, volume = -1;
+        volatile long timeAt;
         String text() {
             if (error != null) return error;
             if (connecting) return "Connecting to " + device + "…";
@@ -357,9 +360,10 @@ final class Chromecast {
         private Socket socket;
         private volatile OutputStream os;
         private volatile boolean closed;
-        private String transportId, appSessionId;
-        private int mediaSessionId = -1, requestId = 1;
-        private boolean loadSent;
+        private volatile String transportId, appSessionId;
+        private volatile int mediaSessionId = -1;
+        private int requestId = 1;
+        private volatile boolean loadSent;
 
         Session(Context c, Device d, String url, String type, String title) {
             this.c = c; this.device = d; this.url = url; this.type = type; this.title = title == null ? "" : title;
@@ -462,7 +466,11 @@ final class Chromecast {
                 if (a != null && MEDIA_APP.equals(a.optString("appId"))) app = a;
             }
             if (app == null) {
-                // Our player was closed on the TV (another app took over, or the TV remote's Back).
+                // Our player was closed on the TV: another phone stopped it or cast something else, or the TV remote's Back.
+                if (transportId != null && guardAllows("Another device stopped your cast. Started it again.")) {
+                    relaunch();
+                    return;
+                }
                 if (transportId != null) { state.ended = true; state.playerState = "IDLE"; changed(); closeQuietly(); }
                 changed();
                 return;
@@ -475,7 +483,22 @@ final class Chromecast {
             }
             if (transportId != null && !loadSent) {
                 loadSent = true;
-                send(transportId, NS_MEDIA, loadJson(url, type, title, nextId()));
+                ownCommand(10000);
+                // Neutral name: other phones on the Wi-Fi that look at the TV only see "TV Play", not the page you're watching.
+                send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+            }
+            if (vol != null && ownVolume < 0 && transportId != null) {
+                ownVolume = state.volume;                 // the volume when your cast started
+                ownMuted = vol.optBoolean("muted", false);
+            }
+            if (vol != null && guard() && ownVolume >= 0 && !own()) {
+                boolean muted = vol.optBoolean("muted", false);
+                if ((muted != ownMuted || Math.abs(state.volume - ownVolume) > 0.02) && !state.fixedVolume
+                        && guardAllows("Undid a volume change from another device.")) {
+                    state.volume = ownVolume;
+                    send("receiver-0", NS_RECV, "{\"type\":\"SET_VOLUME\",\"volume\":{\"level\":" + String.format(Locale.US, "%.2f", ownVolume)
+                            + ",\"muted\":" + ownMuted + "},\"requestId\":" + nextId() + "}");
+                }
             }
             changed();
         }
@@ -484,6 +507,8 @@ final class Chromecast {
             if (arr == null || arr.length() == 0) return;
             JSONObject s = arr.optJSONObject(0);
             if (s == null) return;
+            double predicted = state.position();
+            boolean wasKnown = mediaSessionId >= 0 && ("PLAYING".equals(state.playerState) || "PAUSED".equals(state.playerState));
             mediaSessionId = s.optInt("mediaSessionId", mediaSessionId);
             String ps = s.optString("playerState", state.playerState);
             state.connecting = false;
@@ -492,21 +517,98 @@ final class Chromecast {
             state.timeAt = android.os.SystemClock.elapsedRealtime();
             JSONObject media = s.optJSONObject("media");
             if (media != null) state.duration = media.optDouble("duration", state.duration);
+            if (guard() && !own()) {
+                String playing = media == null ? null : media.optString("contentId", null);
+                if (playing != null && !playing.equals(url) && guardAllows("Another device put something else on. Switched back.")) {
+                    resumeAt = predicted;
+                    loadSent = true;
+                    ownCommand(10000);
+                    send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+                    changed();
+                    return;
+                }
+                if ("PAUSED".equals(ps) && "PLAYING".equals(wanted) && guardAllows("Undid a pause from another device.")) {
+                    mediaCommand("PLAY", null);
+                } else if ("PLAYING".equals(ps) && "PAUSED".equals(wanted) && guardAllows("Undid a play from another device.")) {
+                    mediaCommand("PAUSE", null);
+                } else if (wasKnown && state.duration > 0 && ("PLAYING".equals(ps) || "PAUSED".equals(ps))
+                        && Math.abs(state.currentTime - predicted) > 25 && guardAllows("Undid a skip from another device.")) {
+                    mediaCommand("SEEK", "\"currentTime\":" + String.format(Locale.US, "%.1f", predicted));
+                    state.currentTime = predicted;
+                }
+            }
+            if ("PLAYING".equals(ps) && own()) wanted = "PLAYING";
             if ("IDLE".equals(ps)) {
                 String why = s.optString("idleReason");
                 if ("ERROR".equals(why)) fail("The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
-                else if ("FINISHED".equals(why) || "CANCELLED".equals(why) || "INTERRUPTED".equals(why)) state.ended = true;
+                else if ("FINISHED".equals(why)) state.ended = true;
+                else if (("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) && guard() && !own()
+                        && guardAllows("Another device stopped your cast. Started it again.")) {
+                    resumeAt = predicted;
+                    loadSent = true;
+                    ownCommand(10000);
+                    send(transportId, NS_MEDIA, loadJson(url, type, NEUTRAL_TITLE, nextId(), resumeAt));
+                } else if ("CANCELLED".equals(why) || "INTERRUPTED".equals(why)) state.ended = true;
             }
             changed();
         }
 
         // ---- controls (all safe to call from the main thread)
 
-        void togglePause() { mediaCommand("PLAYING".equals(state.playerState) || "BUFFERING".equals(state.playerState) ? "PAUSE" : "PLAY", null); }
+        void togglePause() {
+            boolean pause = "PLAYING".equals(state.playerState) || "BUFFERING".equals(state.playerState);
+            wanted = pause ? "PAUSED" : "PLAYING";
+            ownCommand(4000);
+            mediaCommand(pause ? "PAUSE" : "PLAY", null);
+        }
+
+        // ---- guard: undo what other phones on the Wi-Fi do to this cast
+
+        static final String NEUTRAL_TITLE = "TV Play";
+        private volatile String wanted = "PLAYING";  // what *you* last asked for
+        private volatile long ownUntil;              // our own command is settling until then
+        private volatile double ownVolume = -1, resumeAt;
+        private volatile boolean ownMuted;
+        private final long[] restores = new long[6];
+
+        private void ownCommand(long ms) { ownUntil = android.os.SystemClock.elapsedRealtime() + ms; }
+
+        private boolean own() { return android.os.SystemClock.elapsedRealtime() < ownUntil; }
+
+        private boolean guard() { return !closed && Prefs.sp(c).getBoolean(GUARD_PREF, true); }
+
+        /** Records an undo; refuses after 6 in a minute so TV Play never fights another app forever. */
+        private boolean guardAllows(String note) {
+            if (!guard()) return false;
+            long now = android.os.SystemClock.elapsedRealtime();
+            int recent = 0;
+            for (long t : restores) if (t > 0 && now - t < 60_000) recent++;
+            if (recent >= restores.length) {
+                state.guardNote = "Another device keeps taking over the TV. Protection paused; use Stop or cast again.";
+                return false;
+            }
+            System.arraycopy(restores, 0, restores, 1, restores.length - 1);
+            restores[0] = now;
+            state.guardNote = note;
+            return true;
+        }
+
+        /** Our player was closed by someone else: start it again and continue where it was. */
+        private void relaunch() {
+            resumeAt = state.position();
+            transportId = null;
+            mediaSessionId = -1;
+            state.playerState = ""; // "Starting on TV…" until it plays again
+            loadSent = false;
+            ownCommand(10000);
+            send("receiver-0", NS_RECV, "{\"type\":\"LAUNCH\",\"appId\":\"" + MEDIA_APP + "\",\"requestId\":" + nextId() + "}");
+            changed();
+        }
 
         void seekBy(double seconds) {
             double to = Math.max(0, state.position() + seconds);
             if (state.duration > 0) to = Math.min(to, state.duration - 1);
+            ownCommand(4000);
             mediaCommand("SEEK", "\"currentTime\":" + String.format(Locale.US, "%.1f", to));
         }
 
@@ -516,6 +618,8 @@ final class Chromecast {
             double v = state.volume < 0 ? 0.5 : state.volume;
             v = Math.max(0, Math.min(1, v + delta));
             state.volume = v;
+            ownVolume = v;
+            ownCommand(3000);
             send("receiver-0", NS_RECV, "{\"type\":\"SET_VOLUME\",\"volume\":{\"level\":" + String.format(Locale.US, "%.2f", v) + "},\"requestId\":" + nextId() + "}");
             changed();
             return true;
@@ -584,14 +688,23 @@ final class Chromecast {
         }
     }
 
-    static String loadJson(String url, String type, String title, int requestId) {
+    static final String GUARD_PREF = "cc.guard";
+
+    /** "Protect from other devices": on unless you turn it off. */
+    static boolean guardOn(Context c) { return Prefs.sp(c).getBoolean(GUARD_PREF, true); }
+
+    static void setGuard(Context c, boolean on) { Prefs.sp(c).edit().putBoolean(GUARD_PREF, on).apply(); }
+
+    static String loadJson(String url, String type, String title, int requestId) { return loadJson(url, type, title, requestId, 0); }
+
+    static String loadJson(String url, String type, String title, int requestId, double startAt) {
         try {
             JSONObject md = new JSONObject().put("metadataType", 0).put("title", title == null || title.isEmpty() ? "TV Play" : title);
             JSONObject media = new JSONObject().put("contentId", url).put("contentUrl", url)
                     .put("streamType", "BUFFERED").put("contentType", type).put("metadata", md);
             if (type != null && type.contains("mpegurl")) media.put("hlsSegmentFormat", "ts");
             return new JSONObject().put("type", "LOAD").put("requestId", requestId).put("media", media)
-                    .put("autoplay", true).put("currentTime", 0).toString();
+                    .put("autoplay", true).put("currentTime", Math.max(0, startAt)).toString();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }

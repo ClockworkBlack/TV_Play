@@ -20,6 +20,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   blocking that learns, and saved pages.
 - **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
+  **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
+  changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
 - **Wireless DeX:** with a Miracast TV, works like the cable. Explains why Smart View screen mirroring can't keep things
   playing in the background, and what to use instead.
 - **Picture check:** six test patterns for overscan, aspect ratio, colour, dark and bright detail, and sharpness.
@@ -60,7 +62,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-42 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+44 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV), the UI, and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 

@@ -407,7 +407,8 @@ public class MainActivity extends Activity {
         Chromecast.Session cs = Chromecast.session();
         if (cs != null) {
             card.addView(statusRow("st:cc", cs.state.error == null ? Ui.GREEN : Ui.YELLOW, "📡 Chromecast: " + cs.state.text(),
-                    cs.state.title.isEmpty() ? "Plays on the TV by itself. Tap Stop to end it." : cs.state.title, "⏹ Stop",
+                    (cs.state.title.isEmpty() ? "Plays on the TV by itself. Tap Stop to end it." : cs.state.title)
+                            + (cs.state.guardNote == null ? "" : "\n🛡 " + cs.state.guardNote), "⏹ Stop",
                     new View.OnClickListener() { @Override public void onClick(View v) { stopChromecast(); } }));
         }
 

@@ -86,11 +86,16 @@ public class ChromecastTest {
         final ServerSocket ss;
         final LinkedBlockingQueue<JSONObject> got = new LinkedBlockingQueue<>();
         volatile String loadedUrl;
+        volatile OutputStream out;
+        /** Plays "another phone on the Wi-Fi": sends the TV's status as if someone else changed it. */
+        synchronized void push(String from, String ns, String json) throws Exception { send(new Chromecast.Message(from, "*", ns, json)); }
+        synchronized void send(Chromecast.Message m) throws Exception { Chromecast.write(out, m); }
         FakeTv() throws Exception { ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress()); setDaemon(true); }
         @Override public void run() {
             try (Socket s = ss.accept()) {
                 InputStream in = s.getInputStream();
                 OutputStream out = s.getOutputStream();
+                this.out = out;
                 while (true) {
                     Chromecast.Message m = Chromecast.read(in);
                     JSONObject j = new JSONObject(m.payload);
@@ -99,19 +104,19 @@ public class ChromecastTest {
                     if ("LOAD".equals(t)) loadedUrl = j.getJSONObject("media").getString("contentId"); // before the test can see it
                     got.add(j.put("_ns", m.namespace).put("_dest", m.dest));
                     if ("LAUNCH".equals(t)) {
-                        Chromecast.write(out, new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
+                        send(new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
                                 "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"volume\":{\"level\":0.4,\"controlType\":\"attenuation\"},"
                                         + "\"applications\":[{\"appId\":\"CC1AD845\",\"sessionId\":\"s1\",\"transportId\":\"web-5\"}]}}"));
-                        Chromecast.write(out, new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_HEART, "{\"type\":\"PING\"}"));
+                        send(new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_HEART, "{\"type\":\"PING\"}"));
                     } else if ("GET_STATUS".equals(t) && "receiver-0".equals(m.dest)) {
-                        Chromecast.write(out, new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
+                        send(new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
                                 "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"applications\":[{\"appId\":\"CC1AD845\",\"sessionId\":\"s9\",\"transportId\":\"web-9\"}]}}"));
                     } else if ("LOAD".equals(t)) {
                         loadedUrl = j.getJSONObject("media").getString("contentId");
-                        Chromecast.write(out, new Chromecast.Message("web-5", "sender-0", Chromecast.NS_MEDIA,
+                        send(new Chromecast.Message("web-5", "sender-0", Chromecast.NS_MEDIA,
                                 "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"PLAYING\",\"currentTime\":10,\"media\":{\"duration\":100}}]}"));
                     } else if ("PAUSE".equals(t)) {
-                        Chromecast.write(out, new Chromecast.Message("web-5", "sender-0", Chromecast.NS_MEDIA,
+                        send(new Chromecast.Message("web-5", "sender-0", Chromecast.NS_MEDIA,
                                 "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"PAUSED\",\"currentTime\":12}]}"));
                     }
                 }
@@ -381,6 +386,80 @@ public class ChromecastTest {
         ActivityController<BrowserActivity> bc = Robolectric.buildActivity(BrowserActivity.class).setup();
         assertNotNull("credits link in the browser remote", bc.get().getWindow().getDecorView().findViewWithTag("credits:link"));
         bc.pause().stop().destroy();
+    }
+
+    @Test public void guard_undoesWhatOtherPhonesDo_andHidesThePageName() throws Exception {
+        final FakeTv tv = new FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                "https://cdn.x/live/master.m3u8", CastMedia.HLS, "My Secret Page");
+        JSONObject load = tv.next("LOAD");
+        assertEquals("other phones only see a neutral name", "TV Play", load.getJSONObject("media").getJSONObject("metadata").getString("title"));
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return "PLAYING".equals(s.state.playerState); } });
+        assertEquals("our own screen still shows the page", "My Secret Page", s.state.title);
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS); // past the start-up window
+        tv.got.clear();
+
+        // Another phone pauses it -> resumed.
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"PAUSED\",\"currentTime\":30}]}");
+        assertEquals(3, tv.next("PLAY").getInt("mediaSessionId"));
+        assertTrue(s.state.guardNote.contains("pause"));
+
+        // Another phone turns the volume up -> set back to what it was when the cast started (0.4).
+        tv.push("receiver-0", Chromecast.NS_RECV, "{\"type\":\"RECEIVER_STATUS\",\"status\":{\"volume\":{\"level\":0.9,\"muted\":false},"
+                + "\"applications\":[{\"appId\":\"CC1AD845\",\"sessionId\":\"s1\",\"transportId\":\"web-5\"}]}}");
+        assertEquals(0.4, tv.next("SET_VOLUME").getJSONObject("volume").getDouble("level"), 0.001);
+
+        // Another phone casts its own video into the player -> ours goes back on, where it was.
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":4,\"playerState\":\"PLAYING\",\"currentTime\":1,"
+                + "\"media\":{\"contentId\":\"https://other.example/video.mp4\"}}]}");
+        JSONObject back = tv.next("LOAD");
+        assertEquals("https://cdn.x/live/master.m3u8", back.getJSONObject("media").getString("contentId"));
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS);
+
+        // Another phone opens a different app on the TV -> our player is started again.
+        tv.got.clear();
+        tv.push("receiver-0", Chromecast.NS_RECV, "{\"type\":\"RECEIVER_STATUS\",\"status\":{\"applications\":[{\"appId\":\"233637DE\",\"sessionId\":\"yt\",\"transportId\":\"yt-1\"}]}}");
+        assertEquals(Chromecast.MEDIA_APP, tv.next("LAUNCH").getString("appId"));
+        assertEquals("https://cdn.x/live/master.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return "PLAYING".equals(s.state.playerState); } });
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS);
+
+        // Your own pause from TV Play is respected.
+        tv.got.clear();
+        s.togglePause();
+        tv.next("PAUSE");
+        Thread.sleep(400);
+        for (JSONObject j : tv.got) assertFalse("didn't undo our own pause", "PLAY".equals(j.optString("type")));
+
+        // Protection off: other devices are left alone.
+        Chromecast.setGuard(app, false);
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS);
+        tv.got.clear();
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"PLAYING\",\"currentTime\":40}]}");
+        Thread.sleep(400);
+        for (JSONObject j : tv.got) assertFalse("PAUSE".equals(j.optString("type")) || "LOAD".equals(j.optString("type")));
+        Chromecast.setGuard(app, true);
+        Chromecast.stop();
+    }
+
+    @Test public void guard_givesUpInsteadOfFightingForever() throws Exception {
+        final FakeTv tv = new FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Test TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                "https://cdn.x/a.m3u8", CastMedia.HLS, "");
+        waitFor(new java.util.concurrent.Callable<Boolean>() { @Override public Boolean call() { return "PLAYING".equals(s.state.playerState); } });
+        ShadowLooper.idleMainLooper(11, TimeUnit.SECONDS);
+        for (int i = 0; i < 9; i++) {
+            tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"MEDIA_STATUS\",\"status\":[{\"mediaSessionId\":3,\"playerState\":\"PAUSED\",\"currentTime\":30}]}");
+            Thread.sleep(80);
+        }
+        Thread.sleep(300);
+        int plays = 0;
+        for (JSONObject j : tv.got) if ("PLAY".equals(j.optString("type"))) plays++;
+        assertEquals("at most 6 undos a minute", 6, plays);
+        assertTrue(s.state.guardNote.contains("keeps taking over"));
+        Chromecast.stop();
     }
 
     @Test public void unreachableTv_saysSo() throws Exception {

@@ -1,0 +1,752 @@
+package com.tvplay.fold;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Phone side of the TV Browser: pick a page, then use the phone as a remote (or leave and use other apps). */
+public class BrowserActivity extends Activity {
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private EditText address;
+    private TextView nowOn;
+    private LinearLayout remoteBox, pagesBox;
+    private TextView desktopBtn, adBtn, adInfo, blockedBtn;
+    private String lastTitle = "";
+    private LinearLayout castBox;
+    private TextView castStatus, castPause, castVolDown, castVolUp;
+    private final Chromecast.Listener castListener = new Chromecast.Listener() {
+        @Override public void changed(Chromecast.State s) { updateCast(); }
+    };
+
+    private final Runnable poll = new Runnable() {
+        @Override public void run() { updateStatus(); updateCast(); h.postDelayed(this, 1500); }
+    };
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Ui.scale = 1f;
+        AdBlock.init(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        scroll.setClipToPadding(false);
+        LinearLayout box = Ui.vbox(this);
+        int pd = Ui.dp(this, 18);
+        box.setPadding(pd, pd, pd, Ui.dp(this, 30));
+        scroll.addView(box);
+        Ui.applyInsets(scroll, 0);
+
+        box.addView(Ui.text(this, "TV Browser", 24, Ui.TEXT, true));
+        TextView sub = Ui.text(this, "Put any web page on the TV. It keeps playing while you use other apps on the phone.", 14, Ui.SUB, false);
+        sub.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
+        box.addView(sub);
+
+        nowOn = Ui.text(this, "", 15, Ui.TEXT, true);
+        box.addView(nowOn);
+
+        address = new EditText(this);
+        address.setSingleLine(true);
+        address.setHint("Type a website or search");
+        address.setHintTextColor(Ui.DIM);
+        address.setTextColor(Ui.TEXT);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        address.setBackground(Ui.round(this, Ui.CARD_HI, 14, Ui.STROKE, 1));
+        address.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        address.setText(Prefs.lastUrl(this));
+        address.setSelectAllOnFocus(true);
+        address.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int id, KeyEvent e) { showTyped(); return true; }
+        });
+        box.addView(address, Ui.matchWrap(this, 10));
+
+        LinearLayout row = Ui.hbox(this);
+        TextView go = Ui.button(this, "📺  Show on TV", Ui.PRIMARY, new View.OnClickListener() {
+            @Override public void onClick(View v) { showTyped(); }
+        });
+        TextView paste = Ui.button(this, "Paste link", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { paste(); }
+        });
+        row.addView(go, Ui.weight(this, 1.4f, 0));
+        LinearLayout.LayoutParams pp = Ui.weight(this, 1f, 0);
+        pp.leftMargin = Ui.dp(this, 10);
+        row.addView(paste, pp);
+        box.addView(row, Ui.matchWrap(this, 10));
+
+        TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { chromecast(); }
+        });
+        cc.setTag("cc:go");
+        box.addView(cc, Ui.matchWrap(this, 10));
+        TextView ccSub = Ui.text(this, "For TVs with Chromecast built in, no cable needed. The TV plays the video by itself, so your phone is free (even locked).", 12, Ui.DIM, false);
+        ccSub.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), 0);
+        box.addView(ccSub);
+        buildCastControls(box);
+
+        LinearLayout row2 = Ui.hbox(this);
+        desktopBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean d = !Prefs.desktopSite(BrowserActivity.this);
+                Prefs.setDesktopSite(BrowserActivity.this, d);
+                TvBrowserActivity b = TvBrowserActivity.current();
+                if (b != null) b.setDesktop(d);
+                updateStatus();
+            }
+        });
+        desktopBtn.setTextSize(14);
+        TextView chrome = Ui.button(this, "Open in Chrome instead", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { openInChrome(); }
+        });
+        chrome.setTextSize(14);
+        row2.addView(desktopBtn, Ui.weight(this, 1f, 0));
+        LinearLayout.LayoutParams cp = Ui.weight(this, 1f, 0);
+        cp.leftMargin = Ui.dp(this, 10);
+        row2.addView(chrome, cp);
+        box.addView(row2, Ui.matchWrap(this, 10));
+
+        LinearLayout row3 = Ui.hbox(this);
+        adBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !Prefs.adBlock(BrowserActivity.this);
+                Prefs.setAdBlock(BrowserActivity.this, on);
+                TvBrowserActivity b = TvBrowserActivity.current();
+                if (b != null) b.setAdBlock(on);
+                updateStatus();
+            }
+        });
+        adBtn.setTextSize(14);
+        final TextView upd = Ui.button(this, "Update block list", Ui.NORMAL, null);
+        upd.setTextSize(14);
+        upd.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                upd.setEnabled(false);
+                upd.setText("Updating…");
+                AdBlock.update(BrowserActivity.this, new AdBlock.Done() {
+                    @Override public void done(boolean ok, int count) {
+                        upd.setEnabled(true);
+                        upd.setText("Update block list");
+                        Ui.toast(BrowserActivity.this, ok ? "Block list updated: " + String.format(java.util.Locale.US, "%,d", count) + " ad sites"
+                                : "Couldn't download the list. Check the internet connection.");
+                        if (!isFinishing()) updateStatus();
+                    }
+                });
+            }
+        });
+        row3.addView(adBtn, Ui.weight(this, 1f, 0));
+        LinearLayout.LayoutParams up = Ui.weight(this, 1f, 0);
+        up.leftMargin = Ui.dp(this, 10);
+        row3.addView(upd, up);
+        box.addView(row3, Ui.matchWrap(this, 10));
+        LinearLayout row4 = Ui.hbox(this);
+        TextView more = Ui.button(this, "🧹 Block more ads on this page", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { blockMore(); }
+        });
+        more.setTextSize(14);
+        TextView learnedBtn = Ui.button(this, "Learned sites", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { showLearned(); }
+        });
+        learnedBtn.setTextSize(14);
+        row4.addView(more, Ui.weight(this, 1.5f, 0));
+        LinearLayout.LayoutParams lp4 = Ui.weight(this, 1f, 0);
+        lp4.leftMargin = Ui.dp(this, 10);
+        row4.addView(learnedBtn, lp4);
+        box.addView(row4, Ui.matchWrap(this, 10));
+
+        adInfo = Ui.text(this, "", 12, Ui.DIM, false);
+        adInfo.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
+        box.addView(adInfo);
+
+        blockedBtn = Ui.button(this, "", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                TvBrowserActivity b = TvBrowserActivity.current();
+                if (b != null) b.openBlocked();
+                updateStatus();
+            }
+        });
+        blockedBtn.setTextSize(14);
+        blockedBtn.setVisibility(View.GONE);
+        box.addView(blockedBtn, Ui.matchWrap(this, 10));
+
+        remoteBox = Ui.vbox(this);
+        box.addView(remoteBox, Ui.matchWrap(this, 0));
+        buildTyping();
+        buildRemote();
+
+        box.addView(Ui.section(this, "Saved pages"));
+        pagesBox = Ui.vbox(this);
+        box.addView(pagesBox);
+
+        TextView tip = Ui.text(this, "Tip: press Home any time and use other apps; the page keeps playing on the TV. Stop it from the TV Play notification or with “Close on TV”.\n\n"
+                + "Controller on the TV page: left stick = pointer, ✕ = click, ○ = back, △ = play/pause, □ = fill TV with the video, right stick = scroll.\n\n"
+                + "Ad blocker: stops known ad sites, pop-up windows and pages that try to send you somewhere else. If a click does nothing on a page full of ads, the ad ate that click; click again. If it blocks a page you wanted, tap “Open blocked page”.\n\n"
+                + "Some streaming services only play in their own app or in Chrome; use “Open in Chrome instead” for those.",
+                13, Ui.SUB, false);
+        tip.setPadding(Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 4), 0);
+        box.addView(tip);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Chromecast.addListener(castListener);
+        updateCast();
+        renderPages();
+        h.removeCallbacks(poll);
+        h.post(poll);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Chromecast.removeListener(castListener);
+        h.removeCallbacks(poll);
+    }
+
+    private static void setIfChanged(TextView v, CharSequence s) {
+        if (!android.text.TextUtils.equals(v.getText(), s)) v.setText(s);
+    }
+
+    private static void visibleIf(View v, boolean show) {
+        int want = show ? View.VISIBLE : View.GONE;
+        if (v.getVisibility() != want) v.setVisibility(want);
+    }
+
+    private void updateStatus() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        Display tv = Displays.findTv(this);
+        setIfChanged(desktopBtn, "Desktop site: " + (Prefs.desktopSite(this) ? "On" : "Off"));
+        boolean ad = Prefs.adBlock(this);
+        // While you're typing, leave the counters alone so nothing on screen moves under your fingers.
+        boolean typing = (typeBox != null && typeBox.hasFocus()) || address.hasFocus();
+        if (!typing) setIfChanged(adBtn, "🛡 Ad blocker: " + (ad ? "On" : "Off"));
+        if (!typing) setIfChanged(adInfo, !ad ? "Ads, pop-ups and forced redirects are not being blocked."
+                : String.format(java.util.Locale.US, "Blocked so far: %,d ads, pop-ups and redirects · %,d ad sites on the list (%,d learned from pages you visited)%s · %s",
+                AdBlock.blocked.get(), AdBlock.size(), AdBlock.learnedCount(), AdBlock.ready() ? "" : " (loading…)", updatedText()));
+        String pend = b == null ? null : b.pendingBlocked();
+        String pendHost = pend == null ? null : Uri.parse(pend).getHost();
+        visibleIf(blockedBtn, !(pend == null));
+        if (pend != null) setIfChanged(blockedBtn, "Open blocked page: " + (pendHost == null ? pend : AdBlock.site(pendHost)));
+        if (b != null && b.castMode()) {
+            setIfChanged(nowOn, "📡  Open on the phone for Chromecast: " + b.titleForRemote());
+            if (nowOn.getCurrentTextColor() != Ui.TEXT) nowOn.setTextColor(Ui.TEXT);
+            visibleIf(remoteBox, false);
+        } else if (b != null) {
+            String t = b.titleForRemote();
+            setIfChanged(nowOn, "🌐  On the TV: " + t);
+            if (nowOn.getCurrentTextColor() != Ui.GREEN) nowOn.setTextColor(Ui.GREEN);
+            visibleIf(remoteBox, true);
+            lastTitle = t;
+        } else if (tv == null) {
+            setIfChanged(nowOn, Displays.mirroring(this) ? "Mirroring only (Smart View): the TV copies the phone. Use the DeX tile for a separate TV screen, or Chromecast below for videos."
+                    : "No TV screen connected. Plug in the hub (DeX set to Extend), or use Chromecast below for videos.");
+            if (nowOn.getCurrentTextColor() != Ui.YELLOW) nowOn.setTextColor(Ui.YELLOW);
+            visibleIf(remoteBox, false);
+        } else {
+            setIfChanged(nowOn, "Nothing on the TV yet.");
+            if (nowOn.getCurrentTextColor() != Ui.SUB) nowOn.setTextColor(Ui.SUB);
+            visibleIf(remoteBox, false);
+        }
+    }
+
+    private String updatedText() {
+        long t = AdBlock.lastUpdate(this);
+        if (t <= 0) return "lists update themselves every 3 days";
+        long days = (System.currentTimeMillis() - t) / (24L * 60 * 60 * 1000);
+        return "lists updated " + (days <= 0 ? "today" : days == 1 ? "yesterday" : days + " days ago") + ", next update is automatic";
+    }
+
+    private static final java.util.regex.Pattern ADDY = java.util.regex.Pattern.compile(
+            "(^|[.-])(ad|ads|adv|pop|popup|click|clk|cpm|push|banner|track|tracker|traffic|bid|promo|offer|prize|win|tag|serve|serving|metric|stat|stats|count|pixel|affiliate|aff|redirect|rdr|go)([.-]|\\d|s|$)");
+
+    /** Lets you pick which other sites on the current TV page to block; likely ad sites are pre-ticked. */
+    private void blockMore() {
+        final TvBrowserActivity b = TvBrowserActivity.current();
+        if (b == null) { Ui.toast(this, "Open a page on the TV first"); return; }
+        final List<String> sites = b.unblockedPageSites();
+        if (sites.isEmpty()) {
+            Ui.info(this, "Block more ads", "Everything else on this page is already blocked, or it only loads from its own site. If an ad still shows, it comes from the site itself or from the video stream, and can't be removed without breaking the page.");
+            return;
+        }
+        final boolean[] checked = new boolean[sites.size()];
+        String[] labels = new String[sites.size()];
+        for (int i = 0; i < sites.size(); i++) {
+            String name = sites.get(i);
+            checked[i] = ADDY.matcher(name).find();
+            labels[i] = name;
+        }
+        Ui.show(Ui.dialog(this).setTitle("Other sites on this page")
+                .setMultiChoiceItems(labels, checked, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w, boolean on) { checked[w] = on; }
+                })
+                .setPositiveButton("Block ticked", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        int n = 0;
+                        for (int i = 0; i < checked.length; i++) if (checked[i]) { AdBlock.block(BrowserActivity.this, sites.get(i)); n++; }
+                        if (n > 0) {
+                            b.reload();
+                            Ui.toast(BrowserActivity.this, "Blocked " + n + " site" + (n > 1 ? "s" : "") + ". If the video stops working, untick it in Learned sites.");
+                        }
+                        updateStatus();
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+        Ui.toast(this, "Ticked = looks like an ad site. Leave the video player's site unticked.");
+    }
+
+    private void showLearned() {
+        final List<String> l = AdBlock.learnedList();
+        if (l.isEmpty()) {
+            Ui.info(this, "Learned sites", "None yet. When a page tries to open a pop-up or push you to another site, TV Play adds that site here and blocks it everywhere from then on.");
+            return;
+        }
+        final boolean[] keep = new boolean[l.size()];
+        java.util.Arrays.fill(keep, true);
+        Ui.show(Ui.dialog(this).setTitle("Learned ad sites (" + l.size() + ")")
+                .setMultiChoiceItems(l.toArray(new String[0]), keep, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w, boolean on) { keep[w] = on; }
+                })
+                .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        for (int i = 0; i < keep.length; i++) if (!keep[i]) AdBlock.unlearn(BrowserActivity.this, l.get(i));
+                        updateStatus();
+                    }
+                })
+                .setNeutralButton("Clear all", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { AdBlock.clearLearned(BrowserActivity.this); updateStatus(); }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void showTyped() {
+        String url = TvBrowserActivity.normalize(address.getText().toString());
+        if (url == null) {
+            Ui.toast(this, "Type a website first");
+            return;
+        }
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
+        show(url);
+    }
+
+    // ------------------------------------------------------------------ Chromecast
+
+    private void buildCastControls(LinearLayout box) {
+        castBox = Ui.card(this);
+        castBox.setTag("cc:box");
+        castBox.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+        castStatus = Ui.text(this, "", 15, Ui.GREEN, true);
+        castBox.addView(castStatus);
+        LinearLayout r1 = Ui.hbox(this);
+        castPause = ccButton(r1, "⏸  Pause", new Runnable() { @Override public void run() { Chromecast.Session s = Chromecast.session(); if (s != null) s.togglePause(); } }, true);
+        ccButton(r1, "⏪ 30 s", new Runnable() { @Override public void run() { Chromecast.Session s = Chromecast.session(); if (s != null) s.seekBy(-30); } }, false);
+        ccButton(r1, "30 s ⏩", new Runnable() { @Override public void run() { Chromecast.Session s = Chromecast.session(); if (s != null) s.seekBy(30); } }, false);
+        castBox.addView(r1, Ui.matchWrap(this, 10));
+        LinearLayout r2 = Ui.hbox(this);
+        castVolDown = ccButton(r2, "🔉 Vol −", new Runnable() { @Override public void run() { vol(-0.05); } }, true);
+        castVolUp = ccButton(r2, "🔊 Vol +", new Runnable() { @Override public void run() { vol(0.05); } }, false);
+        TextView stop = ccButton(r2, "⏹ Stop casting", new Runnable() {
+            @Override public void run() {
+                Chromecast.stopAnywhere(BrowserActivity.this, new Chromecast.StopResult() {
+                    @Override public void done(int r, String tv) { Ui.toast(BrowserActivity.this, Chromecast.stopText(r, tv)); updateCast(); }
+                });
+            }
+        }, false);
+        stop.setTag("cc:stop");
+        castBox.addView(r2, Ui.matchWrap(this, 8));
+        TextView sw = Ui.button(this, "📺  Switch TV", Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTv(); }
+        });
+        sw.setTextSize(14);
+        sw.setTag("cc:switch");
+        castBox.addView(sw, Ui.matchWrap(this, 8));
+        castBox.setVisibility(View.GONE);
+        box.addView(castBox, Ui.matchWrap(this, 10));
+    }
+
+    private TextView ccButton(LinearLayout row, String label, final Runnable r, boolean first) {
+        TextView b = Ui.button(this, label, Ui.NORMAL, new View.OnClickListener() { @Override public void onClick(View v) { r.run(); } });
+        b.setTextSize(14);
+        LinearLayout.LayoutParams p = Ui.weight(this, 1f, 0);
+        if (!first) p.leftMargin = Ui.dp(this, 8);
+        row.addView(b, p);
+        return b;
+    }
+
+    /** Send what's playing to a different Chromecast TV. */
+    private void switchTv() {
+        Chromecast.Session s = Chromecast.session();
+        if (s == null) return;
+        CastUi.pick(this, new CastMedia.Found(s.url, s.type), s.title, new Runnable() {
+            @Override public void run() { updateCast(); }
+        });
+    }
+
+    private void vol(double d) {
+        Chromecast.Session s = Chromecast.session();
+        if (s != null && !s.volumeBy(d)) Ui.toast(this, "This TV sets its own volume: use the TV remote.");
+    }
+
+    private void updateCast() {
+        if (castBox == null) return;
+        Chromecast.Session s = Chromecast.session();
+        visibleIf(castBox, s != null);
+        if (s == null) return;
+        Chromecast.State st = s.state;
+        String time = st.duration > 0 ? "  ·  " + CastUi.clock(st.position()) + " / " + CastUi.clock(st.duration)
+                : ("PLAYING".equals(st.playerState) && st.position() > 0 ? "  ·  " + CastUi.clock(st.position()) : "");
+        setIfChanged(castStatus, "📡  Chromecast: " + st.text() + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time);
+        castStatus.setTextColor(st.error != null ? Ui.YELLOW : Ui.GREEN);
+        setIfChanged(castPause, "PAUSED".equals(st.playerState) ? "▶  Play" : "⏸  Pause");
+        castVolDown.setAlpha(st.fixedVolume ? 0.5f : 1f);
+        castVolUp.setAlpha(st.fixedVolume ? 0.5f : 1f);
+    }
+
+    /** The Chromecast button: send the video the page is playing; if no page is open yet, open it here first. */
+    private void chromecast() {
+        TvBrowserActivity b = TvBrowserActivity.current();
+        CastMedia.Found f = b == null ? null : b.bestMedia();
+        if (f != null) {
+            final TvBrowserActivity page = b;
+            CastUi.pick(this, f, b.titleForRemote(), new Runnable() {
+                @Override public void run() { if (page.castMode()) page.finish(); updateCast(); }
+            });
+            return;
+        }
+        if (b != null && !b.castMode()) {
+            Ui.toast(this, "Press play on the video on the TV page first, then tap Chromecast again.");
+            return;
+        }
+        String typed = TvBrowserActivity.normalize(address.getText().toString());
+        if (typed == null && b == null) {
+            Ui.toast(this, "Type the website with the video first");
+            return;
+        }
+        if (typed != null) Prefs.setLastUrl(this, typed);
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null) imm.hideSoftInputFromWindow(address.getWindowToken(), 0);
+        Intent i = new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (typed != null) i.putExtra(TvBrowserActivity.EXTRA_URL, typed);
+        startActivity(i);
+        Ui.toast(this, "Start the video on the page (tap ▶). Then tap the blue “Send this video to the TV” bar.");
+    }
+
+    private void show(final String url) {
+        Display tv = Displays.findTv(this);
+        if (tv == null) {
+            if (Displays.mirroring(this)) mirrorChoice(url); else Cast.open(this);
+            return;
+        }
+        Prefs.setLastUrl(this, url);
+        address.setText(url);
+        // A web page isn't a game: stop steering the controller toward an old game.
+        Prefs.endSession(this);
+        TvPlayService.start(this);
+        Intent i = new Intent(this, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, url)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        TvBrowserActivity.onLandedOnPhone = new Runnable() {
+            @Override public void run() { if (!isFinishing()) mirrorChoice(url); }
+        };
+        int r = GameLauncher.startOnTv(this, i, tv, Prefs.fullscreenOnTv(this), false);
+        if (r == GameLauncher.ON_TV) Ui.toast(this, "On the TV. Use the remote below, or press Home and use other apps.");
+        else mirrorChoice(url);
+        h.postDelayed(new Runnable() { @Override public void run() { updateStatus(); } }, 800);
+    }
+
+    /** Mirroring (Smart View) can't keep a page on the TV while the phone does other things. Say so, offer the options. */
+    private void mirrorChoice(final String url) {
+        Ui.show(Ui.dialog(this).setTitle("The TV is copying your phone")
+                .setMessage("You're casting with screen mirroring (Smart View asked “app or whole screen”). The TV just shows a copy of the phone, so a page can't keep playing there while you use other apps.\n\n"
+                        + "To stream in the background: stop Smart View, then swipe down twice and tap the DeX tile (not Smart View) and pick your TV. That's Wireless DeX: the TV gets its own screen and TV Play works like with the cable.\n\n"
+                        + "Or watch it now by showing the page full screen on the phone; the mirror puts it on the TV, but you can't use other apps meanwhile.")
+                .setPositiveButton("How to switch to DeX", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { Cast.open(BrowserActivity.this); }
+                })
+                .setNeutralButton("Show on phone", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        startActivity(new Intent(BrowserActivity.this, TvBrowserActivity.class)
+                                .putExtra(TvBrowserActivity.EXTRA_URL, url)
+                                .putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void openInChrome() {
+        String url = TvBrowserActivity.normalize(address.getText().toString());
+        if (url == null) url = Prefs.lastUrl(this);
+        if (url == null || url.isEmpty()) { Ui.toast(this, "Type a website first"); return; }
+        Display tv = Displays.findTv(this);
+        if (tv == null) { Help.extend(this); return; }
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (GameLauncher.installed(this, "com.android.chrome")) i.setPackage("com.android.chrome");
+        else if (GameLauncher.installed(this, "com.sec.android.app.sbrowser")) i.setPackage("com.sec.android.app.sbrowser");
+        Prefs.endSession(this);
+        if (GameLauncher.startOnTv(this, i, tv, false) == GameLauncher.ON_PHONE) {
+            Ui.toast(this, "It opened on the phone. In DeX, use the window's menu to move it to the TV.");
+        }
+    }
+
+    private void paste() {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        ClipData c = cm == null ? null : cm.getPrimaryClip();
+        if (c == null || c.getItemCount() == 0 || c.getItemAt(0).coerceToText(this) == null) {
+            Ui.toast(this, "Nothing to paste. Copy a link first (Share → Copy link).");
+            return;
+        }
+        address.setText(c.getItemAt(0).coerceToText(this).toString().trim());
+        showTyped();
+    }
+
+    // ------------------------------------------------------------------ typing
+
+    private EditText typeBox;
+    private String sentText = "";
+    private boolean typingLive = true;
+
+    /**
+     * Typing goes into this phone box first (instant, no lag) and is sent to the selected field on the TV
+     * page as keystrokes, a few per frame, instead of the slow keyboard-across-screens path.
+     */
+    private void buildTyping() {
+        remoteBox.addView(Ui.section(this, "Type on the TV page"));
+        TextView how = Ui.text(this, "Click a search box on the TV (touchpad) or tap “Find search box”, then type here. Letters appear on the TV as you type.", 13, Ui.SUB, false);
+        how.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 6));
+        remoteBox.addView(how);
+        typeBox = new EditText(this);
+        typeBox.setSingleLine(true);
+        typeBox.setHint("Type here…");
+        typeBox.setHintTextColor(Ui.DIM);
+        typeBox.setTextColor(Ui.TEXT);
+        typeBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        typeBox.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        typeBox.setBackground(Ui.round(this, Ui.CARD_HI, 14, Ui.STROKE, 1));
+        typeBox.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        typeBox.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable e) { if (typingLive) sendDiff(e.toString()); }
+        });
+        typeBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int id, KeyEvent e) { enter(); return true; }
+        });
+        remoteBox.addView(typeBox, Ui.matchWrap(this, 4));
+        LinearLayout row = Ui.hbox(this);
+        TextView find = remoteButton("🔍 Find search box", new Act() { public void run(TvBrowserActivity t) { t.focusSearch(); } });
+        TextView del = remoteButton("⌫ Delete", new Act() { public void run(TvBrowserActivity t) { t.typeBackspace(1); } });
+        TextView ent = Ui.button(this, "⏎ Enter", Ui.PRIMARY, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
+        ent.setTextSize(14);
+        ent.setMinHeight(Ui.dp(this, 50));
+        row.addView(find, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p2.leftMargin = Ui.dp(this, 8);
+        row.addView(del, p2);
+        LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        p3.leftMargin = Ui.dp(this, 8);
+        row.addView(ent, p3);
+        remoteBox.addView(row, Ui.matchWrap(this, 8));
+    }
+
+    /** Sends only what changed since last time: deleted letters as Backspace, new ones as keystrokes. */
+    private void sendDiff(String now) {
+        TvBrowserActivity t = TvBrowserActivity.current();
+        if (t == null) { sentText = now; return; }
+        int common = 0, max = Math.min(now.length(), sentText.length());
+        while (common < max && now.charAt(common) == sentText.charAt(common)) common++;
+        t.typeBackspace(sentText.length() - common);
+        t.typeText(now.substring(common));
+        sentText = now;
+    }
+
+    private void enter() {
+        TvBrowserActivity t = TvBrowserActivity.current();
+        if (t == null) { Ui.toast(this, "Nothing is open on the TV"); return; }
+        t.typeEnter();
+        // Start fresh for the next search without deleting what's on the TV.
+        typingLive = false;
+        typeBox.setText("");
+        sentText = "";
+        typingLive = true;
+    }
+
+    // ------------------------------------------------------------------ remote
+
+    private interface Act { void run(TvBrowserActivity b); }
+
+    private TextView remoteButton(String label, final Act a) {
+        TextView b = Ui.button(this, label, Ui.NORMAL, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                TvBrowserActivity t = TvBrowserActivity.current();
+                if (t == null) { Ui.toast(BrowserActivity.this, "Nothing is open on the TV"); updateStatus(); return; }
+                a.run(t);
+            }
+        });
+        b.setTextSize(14);
+        b.setMinHeight(Ui.dp(this, 50));
+        b.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
+        return b;
+    }
+
+    private void buildRemote() {
+        remoteBox.addView(Ui.section(this, "Remote"));
+        TouchpadView pad = new TouchpadView(this);
+        remoteBox.addView(pad, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 210)));
+
+        final AudioManager am = getSystemService(AudioManager.class);
+        List<TextView> b = new ArrayList<>();
+        b.add(remoteButton("◀ Back", new Act() { public void run(TvBrowserActivity t) { t.back(); } }));
+        b.add(remoteButton("▶ Forward", new Act() { public void run(TvBrowserActivity t) { t.forward(); } }));
+        b.add(remoteButton("⟳ Reload", new Act() { public void run(TvBrowserActivity t) { t.reload(); } }));
+        b.add(remoteButton("⏯ Play/Pause", new Act() { public void run(TvBrowserActivity t) { t.playPause(); } }));
+        b.add(remoteButton("⛶ Fill TV", new Act() { public void run(TvBrowserActivity t) { t.fillVideo(); } }));
+        b.add(remoteButton("✕ Close on TV", new Act() { public void run(TvBrowserActivity t) { t.finish(); h.postDelayed(new Runnable() { public void run() { updateStatus(); } }, 400); } }));
+        b.add(remoteButton("▲ Page up", new Act() { public void run(TvBrowserActivity t) { t.page(false); } }));
+        b.add(remoteButton("▼ Page down", new Act() { public void run(TvBrowserActivity t) { t.page(true); } }));
+        b.add(remoteButton("☆ Save page", new Act() { public void run(TvBrowserActivity t) {
+            Prefs.savePage(BrowserActivity.this, t.titleForRemote(), t.urlForRemote()); renderPages(); Ui.toast(BrowserActivity.this, "Saved");
+        } }));
+        b.add(remoteButton("− Zoom", new Act() { public void run(TvBrowserActivity t) { t.zoom(false); } }));
+        b.add(remoteButton("+ Zoom", new Act() { public void run(TvBrowserActivity t) { t.zoom(true); } }));
+        b.add(remoteButton("🔉 / 🔊", new Act() { public void run(TvBrowserActivity t) {
+            if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+        } }));
+        LinearLayout row = null;
+        for (int i = 0; i < b.size(); i++) {
+            if (i % 3 == 0) {
+                row = Ui.hbox(this);
+                remoteBox.addView(row, Ui.matchWrap(this, 8));
+            }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 3 != 0) p.leftMargin = Ui.dp(this, 8);
+            row.addView(b.get(i), p);
+        }
+    }
+
+    private void renderPages() {
+        pagesBox.removeAllViews();
+        List<String[]> pages = Prefs.pages(this);
+        if (pages.isEmpty()) {
+            pagesBox.addView(Ui.text(this, "None yet. Open a page on the TV and tap “☆ Save page”.", 14, Ui.SUB, false));
+            return;
+        }
+        for (final String[] p : pages) {
+            LinearLayout r = Ui.vbox(this);
+            r.setBackground(Ui.focusable(this, Ui.CARD, 14));
+            r.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+            r.setFocusable(true);
+            r.setClickable(true);
+            TextView t = Ui.text(this, p[0], 16, Ui.TEXT, true);
+            Ui.ellipsize(t, 1);
+            TextView u = Ui.text(this, p[1], 12, Ui.SUB, false);
+            Ui.ellipsize(u, 1);
+            r.addView(t);
+            r.addView(u);
+            r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show(p[1]); } });
+            r.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override public boolean onLongClick(View v) {
+                    Ui.show(Ui.dialog(BrowserActivity.this).setTitle(p[0])
+                            .setItems(new String[]{"Show on TV", "Remove"}, new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface d, int w) {
+                                    if (w == 0) show(p[1]); else { Prefs.removePage(BrowserActivity.this, p[1]); renderPages(); }
+                                }
+                            }));
+                    return true;
+                }
+            });
+            pagesBox.addView(r, Ui.matchWrap(this, 8));
+        }
+    }
+
+    /** Drag = move the TV pointer, tap = click, two fingers = scroll. */
+    static final class TouchpadView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), t = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private float lx, ly, sx, sy;
+        private long downAt;
+        private boolean moved, twoFinger;
+
+        TouchpadView(Context c) {
+            super(c);
+            t.setColor(Ui.SUB);
+            t.setTextAlign(Paint.Align.CENTER);
+            t.setTextSize(14 * c.getResources().getDisplayMetrics().scaledDensity);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float d = getResources().getDisplayMetrics().density;
+            r.set(0, 0, getWidth(), getHeight());
+            p.setColor(Ui.CARD_HI);
+            c.drawRoundRect(r, 18 * d, 18 * d, p);
+            c.drawText("Touchpad for the TV", getWidth() / 2f, getHeight() / 2f - 10 * d, t);
+            c.drawText("drag = pointer · tap = click · 2 fingers = scroll", getWidth() / 2f, getHeight() / 2f + 14 * d, t);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            TvBrowserActivity b = TvBrowserActivity.current();
+            float slop = 10 * getResources().getDisplayMetrics().density;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lx = sx = e.getX(); ly = sy = e.getY();
+                    downAt = SystemClock.uptimeMillis();
+                    moved = false; twoFinger = false;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    twoFinger = true;
+                    ly = e.getY(0);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float x = e.getX(0), y = e.getY(0);
+                    if (Math.abs(x - sx) > slop || Math.abs(y - sy) > slop) moved = true;
+                    if (b != null && getWidth() > 0) {
+                        if (twoFinger) b.scrollFraction(-(y - ly) / getHeight());
+                        else b.moveCursorFraction((x - lx) / getWidth() * 1.4f, (y - ly) / getHeight() * 1.4f);
+                    }
+                    lx = x; ly = y;
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    if (!moved && !twoFinger && SystemClock.uptimeMillis() - downAt < 300) {
+                        if (b != null) b.click();
+                        performClick();
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        @Override public boolean performClick() { return super.performClick(); }
+    }
+}

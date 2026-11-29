@@ -1,0 +1,21 @@
+# Build output
+build/
+tests/build/
+tests/lib/
+*.apk
+*.idsig
+
+# Signing keys and passwords: never commit these
+keystore/
+*.jks
+*.keystore
+*.p12
+
+# Third-party blocklists (fetched by scripts/fetch-blocklists.sh)
+assets/*.txt
+
+# Local / IDE
+local.properties
+.idea/
+*.iml
+.DS_Store

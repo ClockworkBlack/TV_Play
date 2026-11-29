@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Play</string>
+    <string name="guard_label">TV Play Controller Guard</string>
+    <string name="guard_description">While a game is running on your TV, Controller Guard watches for PS5 controller button presses that land on the phone screen instead of the game (this happens after a stray touch or a pop-up on the phone). It sends the controller straight back to the TV game and shows a short note on the TV. It only reacts to game-controller buttons, only during a TV Play session, and it never reads or stores what you type.</string>
+    <string name="guard_summary">Keeps your controller connected to the TV game</string>
+    <string name="tile_label">Fix controller</string>
+    <string name="sc_fix_short">Fix controller</string>
+    <string name="sc_fix_long">Send controller back to TV game</string>
+    <string name="sc_test_short">Test controller</string>
+    <string name="sc_test_long">Test PS5 controller buttons</string>
+    <string name="sc_web_short">TV Browser</string>
+    <string name="sc_web_long">Show a web page on the TV</string>
+    <string name="sc_stopcast_short">Stop Chromecast</string>
+    <string name="sc_stopcast_long">Stop the Chromecast video on the TV</string>
+</resources>

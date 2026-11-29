@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_fix"
+        android:shortcutId="fix_controller"
+        android:shortcutLongLabel="@string/sc_fix_long"
+        android:shortcutShortLabel="@string/sc_fix_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.tvplay.fold.RefocusActivity"
+            android:targetPackage="com.tvplay.fold" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_test"
+        android:shortcutId="test_controller"
+        android:shortcutLongLabel="@string/sc_test_long"
+        android:shortcutShortLabel="@string/sc_test_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.tvplay.fold.ControllerTestActivity"
+            android:targetPackage="com.tvplay.fold" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_fix"
+        android:shortcutId="tv_browser"
+        android:shortcutLongLabel="@string/sc_web_long"
+        android:shortcutShortLabel="@string/sc_web_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.tvplay.fold.BrowserActivity"
+            android:targetPackage="com.tvplay.fold" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_fix"
+        android:shortcutId="stop_cast"
+        android:shortcutLongLabel="@string/sc_stopcast_long"
+        android:shortcutShortLabel="@string/sc_stopcast_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.tvplay.fold.StopCastActivity"
+            android:targetPackage="com.tvplay.fold" />
+    </shortcut>
+</shortcuts>

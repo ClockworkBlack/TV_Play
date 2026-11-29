@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.tvplay.fold"
+    android:versionCode="13"
+    android:versionName="2.2">
+
+    <!-- Rumble test for the controller. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- TV Browser -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Chromecast: find TVs on the Wi-Fi -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Keep running in the background while something is on the TV -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+
+    <!-- Apps this helper knows how to start on the TV. Listing them makes them visible
+         to us on Android 11+ (package visibility). -->
+    <queries>
+        <package android:name="come.nanodata.armsx2" />
+        <package android:name="com.armsx2" />
+        <package android:name="com.armsx2.nightly" />
+        <package android:name="xyz.aethersx2.android" />
+        <package android:name="org.ppsspp.ppsspp" />
+        <package android:name="org.ppsspp.ppssppgold" />
+        <package android:name="com.retroarch" />
+        <package android:name="com.retroarch.aarch64" />
+        <package android:name="org.dolphinemu.dolphinemu" />
+        <package android:name="com.github.stenzek.duckstation" />
+        <package android:name="com.swordfish.lemuroid" />
+        <package android:name="com.limelight" />
+        <package android:name="com.valvesoftware.steamlink" />
+        <package android:name="com.playstation.remoteplay" />
+        <package android:name="com.gamepass" />
+        <package android:name="com.nvidia.geforcenow" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:resizeableActivity="true"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Black, awake phone screen while the game runs on the TV. Its own task so it can
+             live on the phone while the menu or the game lives on the TV. -->
+        <activity
+            android:name=".NowPlayingActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.tvplay.fold.nowplaying"
+            android:theme="@style/BlackTheme"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <!-- Invisible: puts the controller back on the TV game, then closes. -->
+        <activity
+            android:name=".RefocusActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.tvplay.fold.refocus"
+            android:theme="@style/InvisibleTheme" />
+
+        <!-- Invisible: "Stop Chromecast" shortcut. -->
+        <activity
+            android:name=".StopCastActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.tvplay.fold.stopcast"
+            android:theme="@style/InvisibleTheme" />
+
+        <activity
+            android:name=".ControllerTestActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <!-- The web page shown on the TV, in its own task so the phone stays free. -->
+        <activity
+            android:name=".TvBrowserActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.tvplay.fold.browser"
+            android:theme="@style/BlackTheme"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <activity
+            android:name=".PictureCheckActivity"
+            android:exported="false"
+            android:taskAffinity="com.tvplay.fold.picture"
+            android:excludeFromRecents="true"
+            android:theme="@style/BlackTheme"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <service
+            android:name=".TvPlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a game or web page running on a connected TV while the user uses other apps" />
+        </service>
+
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <service
+            android:name=".ControllerGuardService"
+            android:exported="true"
+            android:label="@string/guard_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/controller_guard" />
+        </service>
+
+        <service
+            android:name=".FixControllerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

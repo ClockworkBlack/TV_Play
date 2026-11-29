@@ -59,10 +59,11 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 
 Most serious first.
 
-1. **A device on the Wi-Fi could crash TV Play.** The 1 MB message limit only applied to a running cast.
-   **Stop Chromecast** (from the main screen, the notification, the browser remote or the home-screen shortcut) read
-   the TV's answer without one. A device at the last TV's address could announce a 2 GB message, and TV Play tried to
-   allocate it and crashed. Every Cast read now goes through one size-checked reader. Stop also gives up after 6
+1. **A device on the Wi-Fi could crash TV Play.** The 1 MB message limit only applied to a running cast. With no
+   cast running in TV Play (for example after the app was closed), **Stop Chromecast** (from the main screen, the
+   notification, the browser remote or the home-screen shortcut) connects to the last TV and read its answer with
+   no limit. A device at the last TV's address could announce a 2 GB message, and TV Play tried to allocate it and
+   crashed. Every Cast read now goes through one size-checked reader. Stop also gives up after 6
    seconds, and TV-supplied session ids are JSON-quoted.
 2. **A hidden password could be shown in clear.** Text typed while masked stayed in the phone's typing box. When the
    TV page moved to an ordinary field, the box switched back to visible text, showing the password and allowing
@@ -85,7 +86,7 @@ Most serious first.
    privacy-focused browsers do), with **🍪 Third-party cookies** in the browser remote for a sign-in or video that
    needs them.
 8. **The pop-up blocker visited the ad.** To learn where a pop-up went, TV Play loaded it in a hidden view, so the ad
-   network got the visit, your cookies for it, and which site you were on. It now learns the address without
+   network got the visit, your cookies for it, and usually which site you were on. It now learns the address without
    contacting that site; only hops on the page's own site are followed.
 9. **Protected-video identifiers went to any frame.** DRM playback gives the asking site an identifier for the
    phone; ad and tracker frames no longer get it.

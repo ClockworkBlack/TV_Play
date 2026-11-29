@@ -88,6 +88,7 @@ public class TvBrowserActivity extends Activity {
     private boolean castMode;
     private TextView castBar, videosBtn;
     private LinearLayout castRow;
+    private TextView linkBtn;
     /** Casts change (started, switched, stopped): keep the bar's text right. */
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State st) { updateCastBar(); }
@@ -310,6 +311,10 @@ public class TvBrowserActivity extends Activity {
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Hold a link: copy, open or share it. Holding text still selects it as usual (Copy in Android's own menu).
+        web.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { return linkMenu(); }
+        });
 
         customBox = new FrameLayout(this);
         customBox.setBackgroundColor(Color.BLACK);
@@ -366,6 +371,23 @@ public class TvBrowserActivity extends Activity {
         int m = Math.round(px(12));
         cbp.setMargins(m, m, m, Math.round(px(28)));
         root.addView(castRow, cbp);
+
+        // On the phone: a small 🔗 button for this page's link (copy, share) and for going to a copied link.
+        linkBtn = new TextView(this);
+        linkBtn.setTag("link:menu");
+        linkBtn.setText("🔗");
+        linkBtn.setTextSize(18);
+        linkBtn.setGravity(Gravity.CENTER);
+        linkBtn.setContentDescription("Link: copy, share or paste");
+        linkBtn.setBackground(Ui.round(this, 0xE6161B22, 22, 0xFF2F6FEB, 1.5f));
+        linkBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pageLinkMenu(); } });
+        int lb = Math.round(px(44));
+        // Bottom corner, above the Chromecast bar: clear of site menus and search buttons at the top.
+        FrameLayout.LayoutParams lbp = new FrameLayout.LayoutParams(lb, lb, Gravity.BOTTOM | Gravity.END);
+        lbp.setMargins(0, 0, Math.round(px(12)), Math.round(px(104)));
+        linkBtn.setAlpha(0.9f);
+        root.addView(linkBtn, lbp);
+        linkBtn.setVisibility(onPhoneScreen() ? View.VISIBLE : View.GONE);
         Chromecast.addListener(castListener);
 
         // YouTube: on a video page, two big buttons to play it on the TV or add it to the TV's queue.
@@ -586,6 +608,71 @@ public class TvBrowserActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ remote control (from the phone)
+
+    boolean onPhoneScreen() {
+        Display d = getWindowManager().getDefaultDisplay();
+        return d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY;
+    }
+
+    /** Long-press on the page: a menu for the link under your finger. False (not a link) lets text selection work. */
+    boolean linkMenu() {
+        if (web == null || lockedNow()) return false;
+        WebView.HitTestResult r = web.getHitTestResult();
+        if (r == null) return false;
+        int t = r.getType();
+        if (t == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+            showLinkMenu(r.getExtra());
+            return true;
+        }
+        if (t == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+            // A picture that's a link: ask the page for the link's address.
+            android.os.Message msg = h.obtainMessage();
+            msg.setTarget(new Handler(getMainLooper()) {
+                @Override public void handleMessage(android.os.Message m) {
+                    Object u = m.getData() == null ? null : m.getData().get("url");
+                    showLinkMenu(u == null ? null : u.toString());
+                }
+            });
+            web.requestFocusNodeHref(msg);
+            return true;
+        }
+        return false;
+    }
+
+    void showLinkMenu(final String href) {
+        if (isFinishing() || href == null || !(href.startsWith("https://") || href.startsWith("http://"))) return;
+        Ui.show(Ui.dialog(this).setTitle(href.length() > 120 ? href.substring(0, 120) + "…" : href)
+                .setItems(new String[]{"📋  Copy link", "➡  Open here", "↗  Share link"}, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (w == 0) BrowserActivity.copyToClipboard(TvBrowserActivity.this, href);
+                        else if (w == 1) load(href);
+                        else BrowserActivity.shareText(TvBrowserActivity.this, href);
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    /** The 🔗 button: this page's link (copy, share), or go to a link you copied. */
+    void pageLinkMenu() {
+        final String here = pageUrl != null && (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) ? pageUrl : null;
+        Ui.show(Ui.dialog(this).setTitle(here == null ? "Link" : (here.length() > 120 ? here.substring(0, 120) + "…" : here))
+                .setItems(new String[]{"📋  Copy this page's link", "↗  Share this page's link", "📥  Paste a link and go"},
+                        new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        if (w == 2) { pasteAndGo(); return; }
+                        if (here == null) { show("This page has no link to copy yet.", 2500); return; }
+                        if (w == 0) BrowserActivity.copyToClipboard(TvBrowserActivity.this, here);
+                        else BrowserActivity.shareText(TvBrowserActivity.this, here);
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    void pasteAndGo() {
+        String u = BrowserActivity.linkFromClipboard(this);
+        if (u == null) { show("Nothing to paste. Copy a link first.", 3000); return; }
+        load(u);
+    }
 
     void load(String url) {
         if (web == null || url == null) return;

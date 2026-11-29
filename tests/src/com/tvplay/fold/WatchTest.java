@@ -260,4 +260,56 @@ public class WatchTest {
         assertTrue("with the Chromecast bar", i.getBooleanExtra(TvBrowserActivity.EXTRA_CAST, false));
         rc.pause().stop().destroy();
     }
+
+    @Test public void pageView_copyAndPasteLinks() {
+        Intent i = new Intent(app, TvBrowserActivity.class)
+                .putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/home")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        WebView web = (WebView) SmokeTest.findType(b.getWindow().getDecorView(), WebView.class);
+        web.getWebViewClient().doUpdateVisitedHistory(web, "https://streams.example/game/team-a-vs-team-b", false);
+        android.content.ClipboardManager cm = app.getSystemService(android.content.ClipboardManager.class);
+
+        // Hold a link on the page → Copy link.
+        shadowOf(web).setHitTestResult(org.robolectric.shadows.ShadowWebView.createHitTestResult(
+                WebView.HitTestResult.SRC_ANCHOR_TYPE, "https://streams.example/server/2"));
+        assertTrue("menu instead of text selection", shadowOf(web).getOnLongClickListener().onLongClick(web));
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(d.isShowing());
+        assertEquals("📋  Copy link", d.getListView().getAdapter().getItem(0).toString());
+        shadowOf(d).clickOnItem(0);
+        assertEquals("https://streams.example/server/2", cm.getPrimaryClip().getItemAt(0).getText().toString());
+
+        // Hold a link → Open here.
+        shadowOf(web).getOnLongClickListener().onLongClick(web);
+        shadowOf((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).clickOnItem(1);
+        assertEquals("https://streams.example/server/2", shadowOf(web).getLastLoadedUrl());
+
+        // Holding plain text isn't taken over (Android's own text selection and Copy still work).
+        shadowOf(web).setHitTestResult(org.robolectric.shadows.ShadowWebView.createHitTestResult(WebView.HitTestResult.UNKNOWN_TYPE, null));
+        android.app.Dialog before = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        b.linkMenu();
+        assertSame(before, org.robolectric.shadows.ShadowDialog.getLatestDialog());
+        assertFalse(b.linkMenu());
+
+        // 🔗 button: copy this page's link.
+        View linkBtn = b.getWindow().getDecorView().findViewWithTag("link:menu");
+        assertEquals(View.VISIBLE, linkBtn.getVisibility());
+        web.getWebViewClient().doUpdateVisitedHistory(web, "https://streams.example/game/team-a-vs-team-b", false);
+        linkBtn.performClick();
+        android.app.AlertDialog m = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        shadowOf(m).clickOnItem(0);
+        assertEquals("https://streams.example/game/team-a-vs-team-b", cm.getPrimaryClip().getItemAt(0).getText().toString());
+
+        // 🔗 → Paste a link and go (words around it are fine).
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("x", "Watch here: https://other.example/live/5. Enjoy"));
+        linkBtn.performClick();
+        shadowOf((android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog()).clickOnItem(2);
+        assertEquals("https://other.example/live/5", shadowOf(web).getLastLoadedUrl());
+
+        // Links that look like they carry a key are marked sensitive for the clipboard preview.
+        assertTrue(BrowserActivity.looksPrivate("https://x.example/v?token=abc"));
+        bc.pause().stop().destroy();
+    }
 }

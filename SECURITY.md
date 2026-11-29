@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.2)
+## Review against OWASP MASVS v2.1 (TV Play 3.3)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.3
+
+- **Copy and paste links in the page view.** The clipboard is read only when you tap "Paste a link and go"
+  (Android shows its own notice). Copied links that look like they carry a key are marked sensitive so the clipboard
+  preview hides them (Android 13+). Only http(s) links are offered; opening one goes through the same page loading,
+  ad blocker and Safe Browsing as typing it. Disabled while the phone is locked.
 
 ### Changed in 3.1
 

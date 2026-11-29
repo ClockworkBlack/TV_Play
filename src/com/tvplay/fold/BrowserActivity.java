@@ -748,8 +748,20 @@ public class BrowserActivity extends Activity {
 
     void copyLink() {
         String u = currentLink();
-        ClipboardManager cm = getSystemService(ClipboardManager.class);
-        if (u == null || cm == null) { Ui.toast(this, "Open a page first, then copy its link."); return; }
+        if (u == null) { Ui.toast(this, "Open a page first, then copy its link."); return; }
+        copyToClipboard(this, u);
+    }
+
+    void shareLink() {
+        String u = currentLink();
+        if (u == null) { Ui.toast(this, "Open a page first, then share its link."); return; }
+        shareText(this, u);
+    }
+
+    /** Copies a link; ones that look like they carry a key are marked sensitive so the clipboard preview hides them. */
+    static boolean copyToClipboard(android.app.Activity a, String u) {
+        ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+        if (u == null || cm == null) return false;
         ClipData clip = ClipData.newPlainText("TV Play link", u);
         if (android.os.Build.VERSION.SDK_INT >= 33 && looksPrivate(u)) {
             android.os.PersistableBundle extra = new android.os.PersistableBundle();
@@ -758,14 +770,25 @@ public class BrowserActivity extends Activity {
         }
         cm.setPrimaryClip(clip);
         // Android 13+ shows its own "Copied" confirmation.
-        if (android.os.Build.VERSION.SDK_INT < 33) Ui.toast(this, "Link copied: " + u);
+        if (android.os.Build.VERSION.SDK_INT < 33) Ui.toast(a, "Link copied: " + u);
+        return true;
     }
 
-    void shareLink() {
-        String u = currentLink();
-        if (u == null) { Ui.toast(this, "Open a page first, then share its link."); return; }
+    static void shareText(android.app.Activity a, String u) {
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, u);
-        try { startActivity(Intent.createChooser(send, "Share link")); } catch (RuntimeException e) { copyLink(); }
+        try { a.startActivity(Intent.createChooser(send, "Share link")); } catch (RuntimeException e) { copyToClipboard(a, u); }
+    }
+
+    /** The first web address in the clipboard text (a pasted message can have words around it), or null. */
+    static String linkFromClipboard(android.app.Activity a) {
+        ClipboardManager cm = a.getSystemService(ClipboardManager.class);
+        ClipData c = cm == null ? null : cm.getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) return null;
+        CharSequence t = c.getItemAt(0).coerceToText(a);
+        if (t == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://\\S+").matcher(t);
+        if (m.find()) return m.group().replaceAll("[)\\].,;!?'\"]+$", "");
+        return TvBrowserActivity.normalize(t.toString().trim());
     }
 
     private void paste() {

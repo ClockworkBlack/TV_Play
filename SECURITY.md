@@ -5,7 +5,7 @@
 Please use GitHub's **private vulnerability reporting** (Security tab → "Report a vulnerability") instead of
 a public issue for anything that could put users at risk.
 
-## Review against OWASP MASVS v2.1 (TV Play 3.7)
+## Review against OWASP MASVS v2.1 (TV Play 3.8)
 
 TV Play was reviewed against all 24 controls of the
 [OWASP Mobile Application Security Verification Standard (MASVS) v2.1](https://mas.owasp.org/MASVS/), the
@@ -54,6 +54,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
+
+### Changed in 3.8
+
+- **TV check and tester requests:** a Chromecast-style request (Chromecast User-Agent, no Referer/Origin), and for
+  the tester's "browser only" check the request headers the page's own player sent for that video (as WebView
+  reported them; they stay in memory for the test). Both https only, size- and time-limited.
+- The log also notes which frames and video-like addresses a server loaded when it showed no video (without queries).
 
 ### Changed in 3.7
 

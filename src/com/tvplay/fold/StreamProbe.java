@@ -39,6 +39,10 @@ final class StreamProbe {
         double mbps;
         /** What the stream needs, megabits per second (0 if unknown). */
         double needMbps;
+        /** The server answers a request like a Chromecast's (no page Referer/Origin): it can play on the TV. */
+        boolean tvOk;
+        /** Why the TV-style request was refused, when only the browser-style one worked. */
+        String tvError;
 
         /** Download speed divided by what the stream needs (0 if unknown). */
         double headroom() { return needMbps > 0 ? mbps / needMbps : 0; }
@@ -47,12 +51,13 @@ final class StreamProbe {
         double score() {
             if (!ok) return -1;
             double keepUp = needMbps > 0 ? Math.min(headroom(), 4) : Math.min(mbps / 5, 4);
-            return keepUp * 10 - startMs / 1000.0;
+            return keepUp * 10 - startMs / 1000.0 + (tvOk ? 100 : 0); // the TV can play it: always ahead
         }
 
         String summary() {
             if (!ok) return "✗ " + (error == null ? "didn't play" : error);
-            String s = String.format(Locale.US, "starts in %.1f s · %.1f Mbps", startMs / 1000.0, mbps);
+            String s = (tvOk ? "📺 plays on the TV · " : "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ") · ")
+                    + String.format(Locale.US, "starts in %.1f s · %.1f Mbps", startMs / 1000.0, mbps);
             if (needMbps > 0) {
                 double h = headroom();
                 s += String.format(Locale.US, " for a %.1f Mbps stream", needMbps)
@@ -69,7 +74,48 @@ final class StreamProbe {
         String finalUrl;
     }
 
-    /** Tests [url] (HLS or a plain video file), sending [headers] like the site's page would. Blocking. */
+    /**
+     * What a Chromecast sends: no Referer or Origin from the site's page (the TV's own player fetches the video).
+     * Servers that need the page's headers refuse the TV.
+     */
+    static Map<String, String> tvHeaders() {
+        Map<String, String> m = new java.util.HashMap<>();
+        m.put("User-Agent", "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 CrKey/1.56.500000");
+        m.put("Accept", "*/*");
+        return m;
+    }
+
+    /**
+     * Measures [url] as the TV would ask for it; if the server refuses that, as the page's player asked for it
+     * ([browserHeaders], the request headers the page really sent), so you know it works only in the browser.
+     */
+    static Result measureForTv(String url, Map<String, String> browserHeaders) {
+        Result tv = measure(url, tvHeaders());
+        if (tv.ok) { tv.tvOk = true; return tv; }
+        if (browserHeaders == null || browserHeaders.isEmpty()) return tv;
+        Result br = measure(url, browserHeaders);
+        if (!br.ok) return tv.error != null && tv.error.equals(br.error) ? tv : br;
+        br.tvOk = false;
+        br.tvError = tv.error;
+        return br;
+    }
+
+    /**
+     * Quick check before sending a video to the TV: can a TV-style request get its playlist? Null if yes (or if it
+     * can't tell, e.g. no network), else why not ("server said 403").
+     */
+    static String tvRefuses(String url) {
+        if (!secure(url)) return null;
+        try {
+            Fetched f = fetch(url, tvHeaders(), 64 * 1024, false);
+            return f.body.length == 0 ? "empty answer" : null;
+        } catch (IOException e) {
+            String m = e.getMessage();
+            return m != null && m.startsWith("HTTP 4") ? "server said " + m.substring(5) : null;
+        }
+    }
+
+    /** Tests [url] (HLS or a plain video file), sending [headers]. Blocking. */
     static Result measure(String url, Map<String, String> headers) {
         Result r = new Result();
         long t0 = System.nanoTime();

@@ -185,7 +185,7 @@ public class FinderTest {
             f.lastStreamAt = android.os.SystemClock.uptimeMillis();
             ServerTest.until(() -> !f.busy());
             AlertDialog res = (AlertDialog) ShadowDialog.getLatestDialog();
-            assertEquals("Best now: Server 2", shadowOf(res).getTitle().toString());
+            assertEquals("Best for the TV now: Server 2", shadowOf(res).getTitle().toString());
             res.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             ShadowLooper.idleMainLooper();
             assertEquals("Server 2", Prefs.channelServer(app, "https://streams.example/game"));
@@ -194,6 +194,152 @@ public class FinderTest {
         } finally {
             cdn.stop(0);
         }
+    }
+
+    /** A video server like the ones in the log: 403 for one kind of request. */
+    static HttpServer picky() throws Exception {
+        HttpServer cdn = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        cdn.createContext("/", ex -> {
+            String p = ex.getRequestURI().getPath();
+            boolean fromPage = ex.getRequestHeaders().getFirst("Referer") != null;
+            // /tvok/: refuses a page Referer it doesn't expect (the real player is in another site's frame);
+            // /pageonly/: refuses anything without the page's Referer (so the TV).
+            boolean refuse = p.startsWith("/tvok/") ? fromPage : p.startsWith("/pageonly/") && !fromPage;
+            byte[] body = p.endsWith(".m3u8") ? "#EXTM3U\n#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n#EXTINF:4,\nc.ts\n".getBytes() : new byte[150_000];
+            if (refuse) body = "no".getBytes();
+            ex.sendResponseHeaders(refuse ? 403 : 200, body.length);
+            try (OutputStream o = ex.getResponseBody()) { o.write(body); }
+        });
+        cdn.start();
+        return cdn;
+    }
+
+    @Test public void probe_asksLikeTheTv_thenLikeThePage() throws Exception {
+        HttpServer cdn = picky();
+        StreamProbe.testAllowHttp = true;
+        String base = "http://127.0.0.1:" + cdn.getAddress().getPort();
+        try {
+            java.util.Map<String, String> page = new java.util.HashMap<>();
+            page.put("Referer", "https://player.example/embed/1");
+            // The case in the log: a page Referer gets 403, the TV's plain request plays.
+            StreamProbe.Result a = StreamProbe.measureForTv(base + "/tvok/index.m3u8", page);
+            assertTrue(a.error, a.ok);
+            assertTrue(a.tvOk);
+            assertTrue(a.summary().contains("plays on the TV"));
+            assertNull(StreamProbe.tvRefuses(base + "/tvok/index.m3u8"));
+            // Only the page's own request works: it can't play on the TV, and says so.
+            StreamProbe.Result b = StreamProbe.measureForTv(base + "/pageonly/index.m3u8", page);
+            assertTrue(b.ok);
+            assertFalse(b.tvOk);
+            assertEquals("server said 403", b.tvError);
+            assertTrue(b.summary(), b.summary().contains("browser only"));
+            assertTrue("the TV-playable one ranks first", a.score() > b.score());
+            assertEquals("server said 403", StreamProbe.tvRefuses(base + "/pageonly/index.m3u8"));
+            java.util.Map<String, StreamProbe.Result> res = new java.util.LinkedHashMap<>();
+            res.put("Server 1", b);
+            assertNull("browser-only isn't 'best for the TV'", Servers.best(res, Arrays.asList("Server 1")));
+            assertEquals("None plays on the TV (browser only)", Servers.title(res, Arrays.asList("Server 1")));
+        } finally {
+            cdn.stop(0);
+        }
+    }
+
+    @Test public void directChannel_serverThatRefusesTheTv_triesTheNextOne_andRemembersIt() throws Exception {
+        HttpServer cdn = picky();
+        StreamProbe.testAllowHttp = true;
+        String base = "http://127.0.0.1:" + cdn.getAddress().getPort();
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        try {
+            Prefs.addChannel(app, "Game", "https://streams.example/game");
+            Prefs.setChannelTarget(app, "cc", new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null));
+            ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+            BrowserActivity r = rc.get();
+            r.getWindow().getDecorView().findViewWithTag("ch:1").performClick();
+            StreamFinder f = r.finder;
+            f.serversFound(srv("Server 1", "Server 2"));
+            // The page's default server: refuses the TV.
+            f.sawMedia(new CastMedia.Found(base + "/pageonly/a.m3u8", CastMedia.HLS));
+            ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+            ServerTest.until(() -> f.busy() && f.web != null && "https://streams.example/game".equals(shadowOf(f.web).getLastLoadedUrl()) && TvLog.text().contains("refuses the TV"));
+            // Server 1: refuses too.
+            f.serversFound(srv("Server 1", "Server 2"));
+            f.sawMedia(new CastMedia.Found(base + "/pageonly/b.m3u8", CastMedia.HLS));
+            ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+            ServerTest.until(() -> TvLog.text().contains("Server 1 refuses the TV"));
+            // Server 2: plays on the TV.
+            ServerTest.until(() -> f.busy());
+            f.serversFound(srv("Server 1", "Server 2"));
+            f.sawMedia(new CastMedia.Found(base + "/tvok/c.m3u8", CastMedia.HLS));
+            ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+            ServerTest.until(() -> Chromecast.session() != null);
+            assertEquals(base + "/tvok/c.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+            assertEquals("remembered", "Server 2", Prefs.channelServer(app, "https://streams.example/game"));
+            rc.pause().stop().destroy();
+        } finally {
+            cdn.stop(0);
+        }
+    }
+
+    @Test public void tileButtons_pickAndTestServers_withoutPlaying() {
+        Prefs.addChannel(app, "Game", "https://streams.example/game");
+        Prefs.setChannelServer(app, "https://streams.example/game", "Server 2");
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        TextView srvB = (TextView) r.getWindow().getDecorView().findViewWithTag("ch:srv:1");
+        assertEquals("🛰 Server 2", srvB.getText().toString());
+        srvB.performClick();
+        assertEquals(2, r.finder.mode); // listing servers, not playing
+        r.finder.serversFound(srv("Server 1", "Server 2", "Server 3"));
+        ShadowLooper.idleMainLooper(StreamFinder.SERVERS_TIMEOUT_MS + 100, TimeUnit.MILLISECONDS);
+        AlertDialog pick = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(pick.getListView().getAdapter().getItem(2).toString().startsWith("●"));
+        shadowOf(pick).clickOnItem(1);
+        assertEquals("Server 1", Prefs.channelServer(app, "https://streams.example/game"));
+        assertEquals("🛰 Server 1", ((TextView) r.getWindow().getDecorView().findViewWithTag("ch:srv:1")).getText().toString());
+        assertNull("nothing cast", Chromecast.session());
+
+        r.getWindow().getDecorView().findViewWithTag("ch:test:1").performClick();
+        assertEquals(3, r.finder.mode); // testing out of sight
+        assertNull(Chromecast.session());
+        rc.pause().stop().destroy();
+    }
+
+    @Test public void whileCasting_switchServerFromTheRemote_evenWithThePageClosed() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Prefs.addChannel(app, "Game", "https://streams.example/game");
+        Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                "https://cdn.example/s1.m3u8", CastMedia.HLS, "Game");
+        tv.next("LOAD");
+        s.pageUrl = "https://streams.example/game";
+        ChromecastTest.waitFor(() -> "PLAYING".equals(s.state.playerState));
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        BrowserActivity r = rc.get();
+        ShadowLooper.idleMainLooper();
+        // The cast's title still opens its page.
+        TextView status = (TextView) r.getWindow().getDecorView().findViewWithTag("cc:status");
+        assertTrue(status.getText().toString().contains("Tap to open its page"));
+        // 🛰 Switch server: found out of sight, no page opened.
+        r.getWindow().getDecorView().findViewWithTag("cc:server").performClick();
+        assertNull(shadowOf(r).getNextStartedActivity());
+        assertEquals(2, r.finder.mode);
+        r.finder.serversFound(srv("Server 1", "Server 2"));
+        ShadowLooper.idleMainLooper(StreamFinder.SERVERS_TIMEOUT_MS + 100, TimeUnit.MILLISECONDS);
+        AlertDialog pick = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals("Switch the TV to", shadowOf(pick).getTitle().toString());
+        assertTrue(pick.getListView().getAdapter().getItem(2).toString().contains("Test"));
+        shadowOf(pick).clickOnItem(1);
+        assertEquals("kept for the channel", "Server 2", Prefs.channelServer(app, "https://streams.example/game"));
+        assertEquals("finding Server 2's video", 1, r.finder.mode);
+        r.finder.serversFound(srv("Server 1", "Server 2"));
+        assertTrue(shadowOf(r.finder.web).getLastEvaluatedJavascript().contains("\"Server 2\""));
+        r.finder.sawMedia(new CastMedia.Found("https://cdn.example/s2.m3u8", CastMedia.HLS));
+        ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
+        ServerTest.until(() -> tv.got.stream().anyMatch(j -> "LOAD".equals(j.optString("type"))));
+        assertEquals("https://cdn.example/s2.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
+        assertSame("same cast", s, Chromecast.session());
+        rc.pause().stop().destroy();
     }
 
     // ------------------------------------------------------------------ find channels

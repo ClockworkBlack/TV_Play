@@ -34,6 +34,8 @@ final class Servers {
         /** The last video address the page asked for, and when (uptime ms); repeats count. */
         String lastStream();
         long lastStreamAt();
+        /** The request headers the page's player sent for lastStream (Referer etc.), or null. */
+        Map<String, String> lastStreamHeaders();
         /** The page's address (sent as Referer when measuring). */
         String pageUrl();
         android.content.Context context();
@@ -116,7 +118,36 @@ final class Servers {
     // ------------------------------------------------------------------ tester
 
     /** How long to wait for a server's video, and how long after switching before a video counts as its own. */
-    static final long WAIT_MS = 8000, SETTLE_MS = 800, POLL_MS = 250;
+    static final long WAIT_MS = 10000, SETTLE_MS = 800, POLL_MS = 250;
+    static final long[] PLAY_AT = {1500, 4000, 7000};
+
+    // What pages load, for the log when a server shows no video: its frames, and addresses that look video-ish.
+    private static final java.util.ArrayDeque<Object[]> seen = new java.util.ArrayDeque<>();
+    private static final java.util.regex.Pattern VIDEOISH = java.util.regex.Pattern.compile(
+            "(?i)(m3u|\\.mpd|manifest|playlist|chunklist|/hls/|/dash/|\\.ts$|\\.m4s$|\\.flv|\\.mkv|/live/|/stream)");
+
+    /** Called for every request a driven page makes (any thread). */
+    static void noteRequest(android.webkit.WebResourceRequest r) {
+        if (r.isForMainFrame()) return;
+        String accept = r.getRequestHeaders() == null ? null : r.getRequestHeaders().get("Accept");
+        boolean frame = accept != null && accept.contains("text/html");
+        String u = r.getUrl().toString();
+        if (!frame && !VIDEOISH.matcher(r.getUrl().getPath() == null ? "" : r.getUrl().getPath()).find()) return;
+        synchronized (seen) {
+            seen.addLast(new Object[]{SystemClock.uptimeMillis(), (frame ? "frame " : "maybe-video ") + TvLog.url(u)});
+            while (seen.size() > 60) seen.removeFirst();
+        }
+    }
+
+    /** What pages loaded since [since] (uptime ms), for the log. */
+    static String seenSince(long since) {
+        StringBuilder b = new StringBuilder();
+        java.util.Set<String> once = new java.util.LinkedHashSet<>();
+        synchronized (seen) { for (Object[] o : seen) if ((Long) o[0] >= since) once.add((String) o[1]); }
+        int n = 0;
+        for (String s : once) { if (n++ == 8) { b.append(" …"); break; } b.append(n == 1 ? "" : "; ").append(s); }
+        return n == 0 ? "nothing video-like loaded" : b.toString();
+    }
 
     interface Progress {
         void step(String label, int index, int count);
@@ -151,8 +182,7 @@ final class Servers {
         final long switchedAt = SystemClock.uptimeMillis();
         select(page, s);
         page.eval("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
-        h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped) page.startVideo(); } }, 1500);
-        h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped) page.startVideo(); } }, 4500);
+        for (long at : PLAY_AT) h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped && page.lastStreamAt() <= switchedAt + SETTLE_MS) page.startVideo(); } }, at);
         h.post(new Runnable() {
             @Override public void run() {
                 if (t.stopped) return;
@@ -163,16 +193,17 @@ final class Servers {
                     StreamProbe.Result r = new StreamProbe.Result();
                     r.error = "no video started in " + WAIT_MS / 1000 + " s";
                     t.results.put(s.label, r);
-                    TvLog.w("tester", s.label + ": " + r.error);
+                    TvLog.w("tester", s.label + ": " + r.error + " · loaded: " + seenSince(switchedAt));
                     next(page, servers, i + 1, t, h, p);
                     return;
                 }
                 TvLog.i("tester", s.label + ": video " + TvLog.url(url) + " after " + (now - switchedAt) + " ms; measuring");
-                final Map<String, String> headers = WatchActivity.headersFor(page.context(), url, page.pageUrl());
+                final Map<String, String> headers = page.lastStreamHeaders() != null ? new java.util.HashMap<>(page.lastStreamHeaders())
+                        : WatchActivity.headersFor(page.context(), url, page.pageUrl());
                 synchronized (t) { t.measuring++; }
                 new Thread(new Runnable() {
                     @Override public void run() {
-                        final StreamProbe.Result r = StreamProbe.measure(url, headers);
+                        final StreamProbe.Result r = StreamProbe.measureForTv(url, headers);
                         TvLog.i("tester", s.label + ": " + r.summary());
                         h.post(new Runnable() {
                             @Override public void run() {
@@ -217,7 +248,15 @@ final class Servers {
         return out;
     }
 
+    /** The best server that plays on the TV, or null. */
     static String best(Map<String, StreamProbe.Result> res, List<String> ranked) {
-        return !ranked.isEmpty() && res.get(ranked.get(0)).ok ? ranked.get(0) : null;
+        return !ranked.isEmpty() && res.get(ranked.get(0)).ok && res.get(ranked.get(0)).tvOk ? ranked.get(0) : null;
+    }
+
+    static String title(Map<String, StreamProbe.Result> res, List<String> ranked) {
+        String b = best(res, ranked);
+        if (b != null) return "Best for the TV now: " + b;
+        for (StreamProbe.Result r : res.values()) if (r.ok) return "None plays on the TV (browser only)";
+        return "No server played";
     }
 }

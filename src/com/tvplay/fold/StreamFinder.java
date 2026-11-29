@@ -63,6 +63,7 @@ final class StreamFinder implements Servers.Page {
     final List<CastMedia.Found> media = new CopyOnWriteArrayList<>();
     volatile String lastStream;
     volatile long lastStreamAt;
+    volatile java.util.Map<String, String> lastStreamHeaders;
     List<Servers.Server> servers = new ArrayList<>();
     /** What it's doing: 0 nothing, 1 finding a stream, 2 listing servers, 3 testing, 4 listing links. */
     int mode;
@@ -243,8 +244,10 @@ final class StreamFinder implements Servers.Page {
                 Uri u = r.getUrl();
                 String host = u.getHost();
                 if (host != null && !r.isForMainFrame() && AdBlock.isAdHost(host) && !AdBlock.site(host).equals(targetSite)) return empty();
+                Servers.noteRequest(r);
                 final CastMedia.Found f = CastMedia.classify(u);
                 if (f != null && (host == null || !AdBlock.isAdHost(host))) {
+                    if (r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
                     lastStream = f.url;
                     lastStreamAt = SystemClock.uptimeMillis();
                     h.post(new Runnable() { @Override public void run() { if (g == generation) sawMedia(f); } });
@@ -342,6 +345,7 @@ final class StreamFinder implements Servers.Page {
     @Override public void open(String url) { if (web != null) { allowedNav.add(url); web.loadUrl(url); } }
     @Override public String lastStream() { return lastStream; }
     @Override public long lastStreamAt() { return lastStreamAt; }
+    @Override public java.util.Map<String, String> lastStreamHeaders() { return lastStreamHeaders; }
     @Override public String pageUrl() { return target; }
     @Override public android.content.Context context() { return a; }
 

@@ -120,9 +120,9 @@ public class ChannelTest {
         assertEquals("https://streams.example/watch/1", shadowOf(r.finder.web).getLastLoadedUrl());
         r.finder.sawMedia(new CastMedia.Found("https://cdn.example/game.m3u8", CastMedia.HLS));
         ShadowLooper.idleMainLooper(StreamFinder.PICK_DELAY_MS + 100, TimeUnit.MILLISECONDS);
-        try {
-            assertEquals("https://cdn.example/game.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
-        } catch (Exception e) { throw new RuntimeException(e); }
+        // (It checks the TV can get the video first; this test's address can't be reached, which doesn't stop it.)
+        ServerTest.until(() -> Chromecast.session() != null);
+        assertEquals("https://cdn.example/game.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
         assertEquals("Den TV", Chromecast.session().device.name);
         assertEquals("https://streams.example/watch/1", Chromecast.session().pageUrl);
         assertFalse(r.finder.busy());
@@ -180,7 +180,8 @@ public class ChannelTest {
         web.getWebViewClient().onPageStarted(web, "https://two.example/live", null);
         tv.got.clear();
         b.noteMedia(Uri.parse("https://cdn2.example/two.m3u8"));
-        ShadowLooper.idleMainLooper();
+        // (It first checks the TV may fetch it; this test's address can't be reached, which doesn't stop it.)
+        ServerTest.until(() -> tv.got.stream().anyMatch(j -> "LOAD".equals(j.optString("type"))));
         assertEquals("https://cdn2.example/two.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
         assertSame("same cast, no new connection", s, Chromecast.session());
         assertFalse("only once", b.channelSwitchArmed());

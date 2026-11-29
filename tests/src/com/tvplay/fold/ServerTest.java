@@ -231,7 +231,8 @@ public class ServerTest {
         assertEquals("Server 2", p.currentServer);
         tv.got.clear();
         p.noteMedia(Uri.parse("https://cdn.example/s2.m3u8"));
-        ShadowLooper.idleMainLooper();
+        // (It first checks the TV may fetch it; this test's address can't be reached, which doesn't stop it.)
+        ServerTest.until(() -> tv.got.stream().anyMatch(j -> "LOAD".equals(j.optString("type"))));
         assertEquals("https://cdn.example/s2.m3u8", tv.next("LOAD").getJSONObject("media").getString("contentId"));
         assertSame(s, Chromecast.session());
 
@@ -285,12 +286,14 @@ public class ServerTest {
         assertEquals(3, p.testResults.size());
         assertTrue(p.testResults.get("Server 1").ok);
         assertEquals("server said 404", p.testResults.get("Server 2").error);
-        assertEquals("no video started in 8 s", p.testResults.get("Server 3").error);
+        assertEquals("no video started in 10 s", p.testResults.get("Server 3").error);
+        assertTrue("plays on the TV", p.testResults.get("Server 1").tvOk);
+        assertTrue(TvLog.text(), TvLog.text().contains("Server 3: no video started in 10 s · loaded:"));
         for (org.json.JSONObject j : tv.got) assertFalse("TV untouched while testing", "LOAD".equals(j.optString("type")));
         assertSame(s, Chromecast.session());
 
         AlertDialog res = (AlertDialog) ShadowDialog.getLatestDialog();
-        assertEquals("Best now: Server 1", shadowOf(res).getTitle().toString());
+        assertEquals("Best for the TV now: Server 1", shadowOf(res).getTitle().toString());
         assertTrue(res.getListView().getAdapter().getItem(0).toString().startsWith("⭐  Server 1"));
         res.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
         assertEquals("Server 1", p.currentServer);

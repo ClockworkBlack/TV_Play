@@ -234,6 +234,8 @@ public class TvBrowserActivity extends Activity {
             }
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 // Runs on a background thread for every image, script and frame the page asks for.
+                if (CastMedia.classify(r.getUrl()) != null && r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
+                Servers.noteRequest(r);
                 noteMedia(r.getUrl());
                 if (!adOn || r.isForMainFrame()) return null;
                 String host = r.getUrl().getHost();
@@ -849,9 +851,25 @@ public class TvBrowserActivity extends Activity {
             return;
         }
         if (f.url.equals(s.url)) return;
-        TvLog.i("channel", "TV follows to " + TvLog.url(f.url));
         channelAutoUntil = 0;
-        CastUi.sendVideo(this, f, titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
+        // Only switch the TV if its server lets the TV in: otherwise the TV would stop playing what works.
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final String refused = StreamProbe.tvRefuses(f.url);
+                h.post(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing()) return;
+                        if (refused != null) {
+                            TvLog.w("channel", "not switching the TV: " + TvLog.url(f.url) + " refuses the TV (" + refused + ")");
+                            show("This server doesn't let the TV in (" + refused + "). The TV keeps what it plays; try another server.", 5000);
+                            return;
+                        }
+                        TvLog.i("channel", "TV follows to " + TvLog.url(f.url));
+                        CastUi.sendVideo(TvBrowserActivity.this, f, titleForRemote(), new Runnable() { @Override public void run() { castStarted(); } });
+                    }
+                });
+            }
+        }, "tvplay-tvcheck").start();
     }
 
     // ------------------------------------------------------------------ starting the video by itself
@@ -1028,6 +1046,7 @@ public class TvBrowserActivity extends Activity {
     /** Every stream address the page asked for, with when (also repeats), for the tester. */
     volatile String lastStream;
     volatile long lastStreamAt;
+    volatile java.util.Map<String, String> lastStreamHeaders;
     private android.app.AlertDialog testDialog;
     final java.util.Map<String, StreamProbe.Result> testResults = java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, StreamProbe.Result>());
 
@@ -1037,6 +1056,7 @@ public class TvBrowserActivity extends Activity {
         @Override public void open(String url) { load(url); }
         @Override public String lastStream() { return lastStream; }
         @Override public long lastStreamAt() { return lastStreamAt; }
+        @Override public java.util.Map<String, String> lastStreamHeaders() { return lastStreamHeaders; }
         @Override public String pageUrl() { return pageUrl; }
         @Override public android.content.Context context() { return TvBrowserActivity.this; }
         @Override public void startVideo() {
@@ -1084,7 +1104,7 @@ public class TvBrowserActivity extends Activity {
         if (original != null) { currentServer = original; Servers.select(pageDriver, server(original)); }
         if (res == null || host.isFinishing()) return;
         final String best = Servers.best(res, ranked);
-        android.app.AlertDialog.Builder b = Ui.dialog(host).setTitle(best == null ? "No server played" : "Best now: " + best)
+        android.app.AlertDialog.Builder b = Ui.dialog(host).setTitle(Servers.title(res, ranked))
                 .setItems(Servers.lines(res, ranked), new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { if (testResults.get(ranked.get(w)).ok) chooseServer(ranked.get(w), true); } })
                 .setNeutralButton("Log", new android.content.DialogInterface.OnClickListener() { @Override public void onClick(android.content.DialogInterface d, int w) { TvLog.show(host); } })
                 .setNegativeButton("Close", null);

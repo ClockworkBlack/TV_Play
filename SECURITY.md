@@ -15,7 +15,9 @@ manifest and automated tests), **not** an independent MASA certification.
 
 **2.6 was a fresh review.** Every claim the 2.4 and 2.5 reviews made was checked against the code again, not
 taken on trust. Several were wrong: see [Earlier claims that were wrong](#earlier-claims-that-were-wrong). Each fix
-below has a regression test in `SecurityTest`.
+below has a regression test in `SecurityTest`. Ten of the fixes (problems 1–5 and 7–9, clearing the last page, and
+explicit Safe Browsing) were also run as behaviour-only checks against the unchanged 2.5 code: every one fails
+there and passes on 2.6.
 
 **What TV Play is, for scoping:** a free, open-source app with no accounts, no server of its own and no
 third-party code libraries. It shows web pages and apps on a TV, sends videos to Chromecast TVs on the local
@@ -28,7 +30,7 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 | **STORAGE-1** Stores sensitive data securely | ✅ | No credentials or personal data of its own. Settings live in app-private storage (`MODE_PRIVATE`). Website logins are the WebView's own cookie store. |
 | **STORAGE-2** Prevents leakage of sensitive data | ✅ | No logging. No cloud backup (Android 11 rules + Android 12+ extraction rules). No external storage. Passwords typed for a TV page are masked, never learned by the keyboard, and the screen is blocked from screenshots and the recent-apps preview while they're shown. What was typed while hidden is cleared from the phone's box when hiding ends and when you leave the screen, never shown in clear. Notifications have a lock-screen version without page or video names. Web pages can't read the phone's files. |
 | **CRYPTO-1** Strong, current cryptography | ➖ | No custom cryptography. Network encryption is the platform's TLS. |
-| **CRYPTO-2** Key management | ➖ | No keys in the app. Signing keys are kept out of the repository; `build.sh` creates a 3072-bit RSA key with a random password (or uses yours) and signs with APK Signature Schemes v2 and v3 (no v1/JAR signature). |
+| **CRYPTO-2** Key management | ➖ | No keys in the app. Signing keys are kept out of the repository; `build.sh` creates a 3072-bit RSA key with a random password (or uses yours) and signs with APK Signature Scheme v3 (no old v1/JAR signature; check with `apksigner verify --verbose`). |
 | **AUTH-1/2/3** Authentication | ➖ | No accounts, logins or local lock. Website logins are handled by the sites themselves. TV Play relies on the phone's lock: while it's locked, a page on the TV keeps playing but can't be used. |
 | **NETWORK-1** Secures all network traffic | ⚠️ | `network_security_config.xml`: encrypted traffic only (the TV Browser follows it too) and only the system's trusted certificates, so certificates installed by a user or a device-management profile aren't trusted. HTTPS pages can't load plain-HTTP parts. **Trade-off:** Chromecast's protocol uses device certificates no public authority signs, so the Cast connection can't verify the TV's identity (same as other open-source Cast senders). Mitigation: TV Play only connects to local-network addresses, and only sends the video address. |
 | **NETWORK-2** Identity pinning for the developer's own endpoints | ➖ | There are none. The only fixed endpoint is the public blocklists on GitHub over HTTPS, downloaded only when you tap **Update block list**, and validated (size, entry count, atomic replace). |
@@ -50,7 +52,8 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Targets API 36: Android 16's safer-intent and intent-redirection protections apply. No intent from another app is
   ever re-launched (the screen that launches stored intents isn't exported).
 - Foreground service declares its type (`specialUse`) with a reason; notification permission is requested.
-- APK: not debuggable, not test-only, cleartext off, backups off, v2 + v3 signatures.
+- Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
+  debuggable, not test-only, cleartext off, backups off, v3 signature.
 
 ### Found and fixed in the 2.6 review
 
@@ -105,8 +108,6 @@ What the 2.5 version of this file said, and what the code actually did:
   while the phone was locked (problem 3).
 - *"Controller Guard … only sees game-controller buttons"*: during a session Android passes every key press through
   it. It ignores all but controller buttons, but it does receive them. The disclosures now say so.
-- *"signs with APK Signature Scheme v3"* / *"v3 signature only"*: `build.sh` signs with v2 and v3 (and no v1),
-  which is fine. The text was wrong, not the build.
 
 ### Remaining trade-offs
 

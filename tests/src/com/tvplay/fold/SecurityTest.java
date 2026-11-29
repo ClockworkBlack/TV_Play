@@ -30,6 +30,8 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowLooper;
 import org.xmlpull.v1.XmlPullParser;
@@ -443,13 +445,52 @@ public class SecurityTest {
         }
     }
 
+    // Robolectric's stand-in CookieManager and WebSettings ignore some settings and always answer "off", so a test
+    // reading them back would pass whatever the app did. These remember what the app actually asked for.
+
+    /** Remembers each page's third-party-cookie setting. */
+    static final class RecordingCookies extends android.webkit.RoboCookieManager {
+        final java.util.Map<WebView, Boolean> thirdParty = new java.util.WeakHashMap<>();
+        @Override public void setAcceptThirdPartyCookies(WebView w, boolean accept) { thirdParty.put(w, accept); }
+        @Override public boolean acceptThirdPartyCookies(WebView w) { return Boolean.TRUE.equals(thirdParty.get(w)); }
+
+        /** Becomes what CookieManager.getInstance() returns (Robolectric resets it after each test). */
+        static RecordingCookies install() {
+            RecordingCookies r = new RecordingCookies();
+            try {
+                java.lang.reflect.Field f = org.robolectric.shadows.ShadowCookieManager.class.getDeclaredField("cookieManager");
+                f.setAccessible(true);
+                f.set(null, r);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            return r;
+        }
+    }
+
+    /** Remembers Safe Browsing and geolocation exactly as set (null = never set). */
+    public static class RecordingSettings extends org.robolectric.fakes.RoboWebSettings {
+        Boolean safeBrowsing, geolocation;
+        @Override public void setSafeBrowsingEnabled(boolean on) { safeBrowsing = on; }
+        @Override public boolean getSafeBrowsingEnabled() { return Boolean.TRUE.equals(safeBrowsing); }
+        @Override public void setGeolocationEnabled(boolean on) { geolocation = on; super.setGeolocationEnabled(on); }
+    }
+
+    /** Use with @Config(shadows = ...): every WebView's settings are a RecordingSettings. */
+    @Implements(WebView.class)
+    public static class RecordingWebViewShadow extends org.robolectric.shadows.ShadowWebView {
+        final RecordingSettings settings = new RecordingSettings();
+        @Implementation @Override protected android.webkit.WebSettings getSettings() { return settings; }
+    }
+
     /** MASVS-PRIVACY-1: third-party cookies are off unless you turn them on in the browser remote. */
     @Test public void tvBrowser_thirdPartyCookiesOffByDefault() {
+        RecordingCookies cookies = RecordingCookies.install();
         assertFalse(Prefs.thirdPartyCookies(app));
         ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class,
                 new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://example.com")).setup();
         WebView web = (WebView) SmokeTest.findType(bc.get().getWindow().getDecorView(), WebView.class);
-        assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(web));
+        assertEquals("turned off for the page, not left to a default", Boolean.FALSE, cookies.thirdParty.get(web));
 
         ActivityController<BrowserActivity> c = Robolectric.buildActivity(BrowserActivity.class).setup();
         ShadowLooper.idleMainLooper();
@@ -457,10 +498,11 @@ public class SecurityTest {
         assertEquals("🍪 Third-party cookies: Off", toggle.getText().toString());
         toggle.performClick();
         assertTrue(Prefs.thirdPartyCookies(app));
-        assertTrue("applied to the open page", CookieManager.getInstance().acceptThirdPartyCookies(web));
+        assertEquals("applied to the open page", Boolean.TRUE, cookies.thirdParty.get(web));
         assertEquals("🍪 Third-party cookies: On", toggle.getText().toString());
         toggle.performClick();
-        assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(web));
+        assertEquals(Boolean.FALSE, cookies.thirdParty.get(web));
+        ShadowLooper.idleMainLooper();
         c.pause().stop().destroy();
         bc.pause().stop().destroy();
     }
@@ -576,12 +618,17 @@ public class SecurityTest {
     }
 
     /** WebView settings stated explicitly, not left to defaults. */
-    @Test public void tvBrowser_safeBrowsingStatedExplicitly() {
+    @Test @Config(shadows = RecordingWebViewShadow.class)
+    public void tvBrowser_safeBrowsingAndNoLocation_setExplicitly() {
         ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class,
                 new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://example.com")).setup();
         WebView web = (WebView) SmokeTest.findType(bc.get().getWindow().getDecorView(), WebView.class);
-        assertTrue(web.getSettings().getSafeBrowsingEnabled());
-        assertEquals(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW, web.getSettings().getMixedContentMode());
+        RecordingSettings s = (RecordingSettings) web.getSettings();
+        assertEquals("Safe Browsing turned on", Boolean.TRUE, s.safeBrowsing);
+        assertEquals("location turned off", Boolean.FALSE, s.geolocation);
+        assertEquals(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW, s.getMixedContentMode());
+        assertFalse(s.getAllowFileAccess());
+        assertFalse(s.getAllowContentAccess());
         bc.pause().stop().destroy();
     }
 }

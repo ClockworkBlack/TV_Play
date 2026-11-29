@@ -9,6 +9,7 @@ import android.os.Message;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -228,8 +229,16 @@ final class StreamFinder implements Servers.Page {
         silenced.set(0);
         web = newWebView();
         box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        sizeOffscreen();
         TvLog.i("finder", (m == 1 ? "find" : m == 2 ? "servers" : m == 3 ? "test" : "links") + " " + TvLog.url(url));
         web.loadUrl(url);
+    }
+
+    /** Out of sight (no screen), the page still gets a TV-sized viewport, or lazy frames never load. */
+    void sizeOffscreen() {
+        if (box.isAttachedToWindow()) return;
+        box.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY));
+        box.layout(0, 0, 1280, 720);
     }
 
     static String siteOf(String url) {
@@ -428,7 +437,7 @@ final class StreamFinder implements Servers.Page {
 
     // ------------------------------------------------------------------ Servers.Page
 
-    @Override public void eval(String js, ValueCallback<String> cb) { if (web != null) web.evaluateJavascript(js, cb); }
+    @Override public void eval(String js, ValueCallback<String> cb) { if (web != null) { sizeOffscreen(); web.evaluateJavascript(js, cb); } }
     @Override public void open(String url) { if (web != null) { allowedNav.add(url); web.loadUrl(url); } }
     @Override public String lastStream() { return lastStream; }
     @Override public long lastStreamAt() { return lastStreamAt; }

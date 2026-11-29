@@ -286,6 +286,21 @@ public class QualityTest {
         assertTrue(good.score() > r.score() + 800);
     }
 
+    @Test public void hiddenPage_outOfSight_keepsAViewport_andActsVisible() {
+        ServerJobs jobs = ServerJobs.get(app);
+        jobs.detach();
+        android.widget.FrameLayout box = new android.widget.FrameLayout(app);
+        StreamFinder f = new StreamFinder(app, box);
+        f.listServers("https://streams.example/game", s -> {});
+        assertEquals("a TV-sized viewport though on no screen", 1280, f.web.getMeasuredWidth());
+        assertEquals(720, f.web.getMeasuredHeight());
+        String js = Servers.clickJs("Server 2");
+        assertTrue(js.startsWith(Servers.AWAKE_JS));
+        assertTrue(js.contains("visibilityState") && js.contains("loading='eager'"));
+        assertTrue(Servers.stateJs("Server 2").contains("button found"));
+        f.stop();
+    }
+
     @Test public void pieces_describedForTheLog_evenWhenDisguised() {
         byte[] ts = new byte[600];
         for (int i = 0; i < 3; i++) ts[i * 188] = 0x47;

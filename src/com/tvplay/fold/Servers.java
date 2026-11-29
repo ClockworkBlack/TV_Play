@@ -68,8 +68,27 @@ final class Servers {
             + "e.setAttribute('data-tvp-srv',t);out.push({t:t,h:h,a:on?1:0});}return JSON.stringify(out);})()";
 
     /** Clicks the server labelled [label]: the marked element, or (after a reload) the element with that text. */
+    /**
+     * Run before each click on a hidden page: it acts as if on screen (some players wait for animation frames or a
+     * visible page, which never come out of sight) and its frames load at once instead of lazily.
+     */
+    static final String AWAKE_JS = "(function(){try{if(!window.__tvpAwake){window.__tvpAwake=1;"
+            + "var raf=function(f){return setTimeout(function(){f(performance.now())},16)};"
+            + "if(document.hidden){window.requestAnimationFrame=raf;window.cancelAnimationFrame=function(i){clearTimeout(i)};}"
+            + "try{Object.defineProperty(document,'hidden',{get:function(){return false},configurable:true});"
+            + "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible'},configurable:true});}catch(e){}}"
+            + "var fs=document.querySelectorAll('iframe[loading]');for(var i=0;i<fs.length;i++)fs[i].loading='eager';}catch(e){}})();";
+
+    /** For the log when a page doesn't react: is it visible, loaded, how many frames, does the button exist. */
+    static String stateJs(String label) {
+        return "(function(){var n=0,b=0,l=" + JSONObject.quote(label) + ";try{n=document.querySelectorAll('iframe').length;"
+                + "var all=document.querySelectorAll('button,a,li,span,div,[role=button],[data-tvp-srv]');for(var i=0;i<all.length;i++){"
+                + "var t=(all[i].innerText||all[i].textContent||'').trim().replace(/\\s+/g,' ');if(t===l||all[i].getAttribute('data-tvp-srv')===l)b++;}}catch(e){}"
+                + "return 'page '+document.readyState+', '+(window.innerWidth||0)+'x'+(window.innerHeight||0)+', '+n+' frames, button found '+b+'x';})()";
+    }
+
     static String clickJs(String label) {
-        return "(function(){var l=" + JSONObject.quote(label) + ",e=null,es=document.querySelectorAll('[data-tvp-srv]');"
+        return AWAKE_JS + "(function(){var l=" + JSONObject.quote(label) + ",e=null,es=document.querySelectorAll('[data-tvp-srv]');"
                 + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l){e=es[i];break;}"
                 + "if(!e){var all=document.querySelectorAll('button,a,li,span,div,[role=button]');"
                 + "for(var j=0;j<all.length;j++){var x=all[j];if(x.children.length>2)continue;"
@@ -244,7 +263,11 @@ final class Servers {
             @Override public void run() {
                 if (t.stopped || t.results.containsKey(s.label) || page.lastStreamAt() > switchedAt + SETTLE_MS) return;
                 if (lastRequestAt > switchedAt || s.label.equals(t.initialOf) && t.initialStream != null) return;
-                TvLog.i("tester", s.label + ": the page didn't react; clicking once more");
+                page.eval(stateJs(s.label), new ValueCallback<String>() {
+                    @Override public void onReceiveValue(String st) {
+                        TvLog.i("tester", s.label + ": the page didn't react (" + (st == null ? "?" : st.replace("\"", "")) + "); clicking once more");
+                    }
+                });
                 select(page, s);
             }
         }, RECLICK_AT_MS);

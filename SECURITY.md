@@ -55,6 +55,12 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.6
+
+- The hidden page gets a 1280×720 viewport when no screen shows it, and before each server click a small script on
+  that page makes it behave as visible (page visibility, animation frames) and loads its lazy frames at once. Only on
+  the hidden page TV Play itself drives; nothing is sent anywhere.
+
 ### Changed in 4.4
 
 - The hidden page (server tests, channel changes) asks Android to keep its renderer at normal priority while it is

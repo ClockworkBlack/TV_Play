@@ -206,6 +206,18 @@ final class ServerJobs {
 
     void detach() {
         if (box.getParent() instanceof ViewGroup) ((ViewGroup) box.getParent()).removeView(box);
+        keepSized();
+    }
+
+    /**
+     * Out of any screen the hidden page would shrink to nothing: no viewport, so lazy frames (many sites' players)
+     * never load and the server buttons seem to do nothing. Give it a TV-sized one of its own.
+     */
+    void keepSized() {
+        if (box.getParent() != null) return;
+        box.measure(android.view.View.MeasureSpec.makeMeasureSpec(1280, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(720, android.view.View.MeasureSpec.EXACTLY));
+        box.layout(0, 0, 1280, 720);
     }
 
     // ------------------------------------------------------------------ results

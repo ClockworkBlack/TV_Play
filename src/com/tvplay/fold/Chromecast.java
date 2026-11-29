@@ -966,8 +966,8 @@ final class Chromecast {
          * LOAD for a page video, telling the TV the pieces' real format (it assumes TS; fMP4 streams fail without
          * being told). Waits up to FORMAT_WAIT_MS for the check that started with the cast; in order with other messages.
          */
-        private void sendLoad(final String u, final String t, final double at) {
-            checkSoon(u, t);
+        private void sendLoad(final String u0, final String t, final double at) {
+            checkSoon(u0, t);
             if (out.isShutdown()) return;
             final String dest = transportId;
             try {
@@ -975,8 +975,25 @@ final class Chromecast {
                     @Override public void run() {
                         if (t != null && t.contains("mpegurl")) {
                             long until = System.nanoTime() + FORMAT_WAIT_MS * 1_000_000L;
-                            while (!StreamProbe.inspected(u) && System.nanoTime() < until && !closed) {
+                            while (!StreamProbe.inspected(u0) && System.nanoTime() < until && !closed) {
                                 try { Thread.sleep(50); } catch (InterruptedException e) { break; }
+                            }
+                        }
+                        String u = u0;
+                        // The check found the TV can't get or read this stream itself: straight through the phone.
+                        StreamProbe.Info in = StreamProbe.info(u);
+                        if (in != null && !relayTried && !TvRelay.isRelay(u) && TvRelay.enabled(c)
+                                && (in.refused != null || in.hidden && in.payloadAt > 0)) {
+                            try {
+                                String r = TvRelay.relay(c, device.host, u, relayHeaders(c, u, pageUrl, sourceHeaders));
+                                TvLog.i("cast", (in.refused != null ? "its server refuses the TV (" + in.refused + ")" : "its video is hidden inside images")
+                                        + "; sending it through the phone");
+                                relayTried = true;
+                                if (u.equals(url)) url = r;
+                                u = r;
+                                main.post(new Runnable() { @Override public void run() { changed(); } });
+                            } catch (IOException | RuntimeException e) {
+                                TvLog.w("relay", "couldn't start the phone relay: " + e.getMessage());
                             }
                         }
                         boolean hint = !u.equals(noHintUrl);

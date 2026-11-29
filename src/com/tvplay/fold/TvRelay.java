@@ -188,10 +188,12 @@ final class TvRelay {
 
     /** How many bytes of disguise come before the real video in a piece's first bytes [b] (0 if none). */
     static int disguise(byte[] b, boolean encrypted) {
-        if (encrypted || StreamProbe.sniffFormat(b) != null) return 0;
-        int ts = StreamProbe.tsStart(b);
-        return Math.max(ts, 0);
+        if (encrypted) return 0;
+        return Math.max(StreamProbe.payloadStart(b, true), 0);
     }
+
+    /** At most this much of a piece is held back while looking for the video inside a disguise. */
+    static final int MAX_DISGUISE = 3 * 1024 * 1024;
 
     // ------------------------------------------------------------------ the server
 
@@ -415,14 +417,31 @@ final class TvRelay {
                     if (body) pipe(in, out, null, 0);
                     return;
                 }
-                byte[] first = new byte[HEAD];
-                int got = 0, n;
-                while (got < first.length && (n = in.read(first, got, first.length - got)) > 0) got += n;
-                byte[] headBytes = java.util.Arrays.copyOf(first, got);
-                int skip = disguise(headBytes, e.encrypted);
+                // Read until it's clear where the video starts: at once for plain video; past the image in front
+                // for a disguised piece (a real PNG can be hundreds of KB).
+                ByteArrayOutputStream held = new ByteArrayOutputStream(HEAD);
+                byte[] buf = new byte[32768];
+                int n, skip = 0;
+                boolean complete = false;
+                byte[] headBytes;
+                while (true) {
+                    int want = held.size() < HEAD ? HEAD - held.size() : buf.length;
+                    n = in.read(buf, 0, want);
+                    if (n <= 0) complete = true; else held.write(buf, 0, n);
+                    if (!complete && held.size() < HEAD) continue;
+                    headBytes = held.toByteArray();
+                    if (e.encrypted) break;
+                    skip = StreamProbe.payloadStart(headBytes, complete || headBytes.length >= MAX_DISGUISE);
+                    if (skip != StreamProbe.NEED_MORE) break;
+                }
+                skip = Math.max(skip, 0);
+                int got = headBytes.length;
                 if (skip > 0 && !loggedStrip) {
                     loggedStrip = true;
                     TvLog.i("relay", "the video pieces come disguised (" + StreamProbe.describePiece(headBytes, type) + "); the phone hands the TV the plain video");
+                } else if (skip == 0 && !loggedStrip && !e.encrypted && StreamProbe.sniffFormat(headBytes) == null) {
+                    loggedStrip = true;
+                    TvLog.w("relay", "couldn't find the video inside a piece (" + StreamProbe.describePiece(headBytes, type) + "); passing it on as it is");
                 }
                 String f = StreamProbe.sniffFormat(java.util.Arrays.copyOfRange(headBytes, skip, got));
                 String outType = "ts".equals(f) ? "video/mp2t" : "fmp4".equals(f) ? "video/mp4" : "aac".equals(f) ? "audio/aac"
@@ -430,7 +449,8 @@ final class TvRelay {
                 head(out, 200, "OK", outType, len > 0 ? len - skip : -1, null);
                 if (!body) return;
                 out.write(headBytes, skip, got - skip);
-                long sent = pipe(in, out, null, got - skip);
+                long sent = complete ? got - skip : pipe(in, out, null, got - skip);
+                out.flush();
                 bytes.addAndGet(sent);
                 pieces.incrementAndGet();
                 if (!loggedPiece) { loggedPiece = true; TvLog.i("relay", "the TV got its first video piece through the phone (" + (sent / 1024) + " KB)"); }

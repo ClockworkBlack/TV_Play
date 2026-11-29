@@ -55,6 +55,16 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.3
+
+- **Disguised video:** some servers put a real image (PNG, WebP) in front of each video piece. TV Play now reads the
+  image's own structure to find where the video starts. The format check before casting may fetch up to 768 KB of one
+  piece for this (4 KB when the piece is plain video). The phone relay holds back at most 3 MB of a piece while it
+  looks, then hands the TV only the video. Nothing is stored.
+- **Through the phone from the start:** when that check finds the server refuses the TV, or the video sits deeper
+  inside images than the TV's player looks, the cast goes through the phone at once (same relay, same limits as 4.2)
+  instead of first failing on the TV.
+
 ### Changed in 4.2
 
 - **Through the phone** (`TvRelay`, on by default; Remote → "📡 Through the phone…" turns it off). When the TV can't

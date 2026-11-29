@@ -310,7 +310,7 @@ final class StreamFinder implements Servers.Page {
                         return null; // the page fetches it itself, as before
                     }
                     if (StreamSniff.MEDIA.equals(kind)) {
-                        silenced.incrementAndGet();
+                        if (silenced.incrementAndGet() <= 3 || Servers.videoish(u)) Servers.noteCheck(u, "is the video itself, not a playlist (kept silent)");
                         return gone();
                     }
                 }

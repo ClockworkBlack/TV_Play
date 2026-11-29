@@ -95,6 +95,17 @@ final class StreamProbe {
         boolean tvFamily;
         /** "Through the phone" is on: a server the TV can't get itself still plays (the phone relays it). */
         boolean relayOn;
+        /** Where the video starts inside a disguised piece (0: not disguised, or not found). */
+        int payloadAt;
+        /** The pieces hide their video deeper than the TV's player looks (e.g. inside a real PNG image). */
+        boolean hiddenPieces;
+
+        /** The TV gets and plays it by itself. */
+        boolean direct() { return tvOk && !hiddenPieces; }
+
+        /** It plays on the TV through the phone ("Through the phone" on): the phone fetches it, and unwraps it. */
+        boolean viaPhone() { return ok && relayOn && (hiddenPieces ? payloadAt > 0 : !tvOk); }
+
         /** What the first video piece really is ("TS", "TS after 8 bytes (disguised as PNG)", "unknown: starts …"). */
         String pieces;
         /** Who signed the stream server's certificate (older TVs don't trust every authority). */
@@ -151,7 +162,7 @@ final class StreamProbe {
         boolean drm() { return encryption != null && !encryption.equals("NONE") && !encryption.equals("AES-128"); }
 
         /** The TV can play it: TV-style requests answered, its player allowed (CORS), the key reachable, no DRM. */
-        boolean playsOnTv() { return ok && tvOk && (!corsChecked || corsOk) && keyError == null && !drm(); }
+        boolean playsOnTv() { return ok && tvOk && !hiddenPieces && (!corsChecked || corsOk) && keyError == null && !drm(); }
 
         /** 0-110: picture quality from the resolution (or the bitrate), plus smooth motion (50/60 fps). */
         int qualityPoints() {
@@ -189,9 +200,9 @@ final class StreamProbe {
         double score() {
             if (!ok) return -1;
             double s = 0;
-            if (tvOk) s += 1000;
-            else if (relayOn) s += 600;                         // plays through the phone: after the ones the TV gets itself
-            if (tvOk && (!corsChecked || corsOk)) s += 400;
+            if (direct()) s += 1000;
+            else if (viaPhone()) s += 600;                      // plays through the phone: after the ones the TV gets itself
+            if (direct() && (!corsChecked || corsOk)) s += 400;
             if (keyError != null || drm()) s -= 600;
             if (steady()) s += 300;
             s += qualityPoints();
@@ -211,6 +222,8 @@ final class StreamProbe {
         }
 
         String tvLine() {
+            if (hiddenPieces && viaPhone()) return "📡 plays through your phone (its video is hidden inside images; the phone unwraps it)";
+            if (hiddenPieces) return "⚠ video hidden inside images: the TV can't read it" + (relayOn ? " (and the phone couldn't find the video in them)" : "");
             if (!tvOk && relayOn) return "📡 plays through your phone (the server refuses the TV" + (tvError == null ? "" : ": " + tvError) + ")";
             if (!tvOk) return "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ")";
             if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
@@ -505,8 +518,14 @@ final class StreamProbe {
             sm.ms = Math.max(1, f.totalMs - f.firstByteMs);
             if (sm.bytes == 0) throw new IOException("empty piece");
             sm.mbps = sm.bytes * 8 / 1e6 / Math.max(0.05, sm.ms / 1000.0);
+            if (r.pieces == null) {
+                r.pieces = describePiece(f.body, f.contentType);
+                int[] d = disguiseOf(f.body, f.complete);
+                r.payloadAt = d[0];
+                r.hiddenPieces = d[1] == 1 && r.encryption == null;
+                if (r.format == null && d[0] > 0) r.format = formatAt(f.body, d[0]);
+            }
             if (r.format == null) r.format = sniffFormat(f.body);
-            if (r.pieces == null) r.pieces = describePiece(f.body, f.contentType);
             sm.ok = true;
         } catch (IOException | RuntimeException e) {
             sm.error = why(e);
@@ -551,30 +570,117 @@ final class StreamProbe {
         return r == null ? null : r.replace("\\", "");
     }
 
-    /** Where a TS stream really starts in [b] (its first 3 packets line up), or -1. */
-    static int tsStart(byte[] b) {
+    /** Where a TS stream really starts in [b] (its first 3 packets line up), or -1. Looks at the first 2 KB. */
+    static int tsStart(byte[] b) { return tsStart(b, 0, 2048, 3); }
+
+    /** The first offset in [from, from+span) where [packets] TS packets in a row line up, or -1. */
+    static int tsStart(byte[] b, int from, int span, int packets) {
         if (b == null) return -1;
-        for (int i = 0; i + 376 < b.length && i < 2048; i++) {
-            if ((b[i] & 0xFF) == 0x47 && (b[i + 188] & 0xFF) == 0x47 && (b[i + 376] & 0xFF) == 0x47) return i;
+        int last = (packets - 1) * 188;
+        for (int i = Math.max(0, from); i + last < b.length && i < from + span; i++) {
+            if ((b[i] & 0xFF) != 0x47) continue;
+            boolean all = true;
+            for (int k = 1; k < packets && all; k++) all = (b[i + k * 188] & 0xFF) == 0x47;
+            if (all) return i;
         }
         return -1;
+    }
+
+    /** "PNG", "WEBP", "JPEG", "GIF", "BMP", "a web page" if [b] starts like one; else null. */
+    static String imageKind(byte[] b) {
+        if (b == null || b.length < 12) return null;
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "PNG";
+        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "WEBP";
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) return "JPEG";
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return "GIF";
+        if (b[0] == 'B' && b[1] == 'M') return "BMP";
+        if (b[0] == '<') return "a web page";
+        return null;
+    }
+
+    static final int NEED_MORE = -1;
+    /** A disguise longer than this is more than the TV's player copes with (it finds video behind a few bytes). */
+    static final int TV_COPES_WITH = 1024;
+
+    private static String formatAt(byte[] b, int at) {
+        if (at < 0 || at >= b.length) return null;
+        return sniffFormat(java.util.Arrays.copyOfRange(b, at, Math.min(b.length, at + 600)));
+    }
+
+    /** Video right at [end] (or a TS stream within the next 4 KB): its offset; else -1. */
+    private static int locate(byte[] b, int end) {
+        if (formatAt(b, end) != null) return end;
+        return tsStart(b, end, 4096, 3);
+    }
+
+    /**
+     * Where the real video starts in a piece's bytes [b]: 0 if it starts right away (or nothing is hidden / found),
+     * the offset if it sits behind a disguise (a real PNG or WebP image in front, or other bytes before a TS
+     * stream), or NEED_MORE if [b] ends inside the disguise and isn't [complete].
+     */
+    static int payloadStart(byte[] b, boolean complete) {
+        if (b == null || b.length < 12 || sniffFormat(b) != null) return 0;
+        String kind = imageKind(b);
+        if ("PNG".equals(kind)) {
+            // A PNG is a row of chunks (length, type, data, checksum) ending with IEND: the video comes after.
+            long off = 8;
+            while (true) {
+                if (off + 8 > b.length) { if (!complete) return NEED_MORE; break; }
+                int i = (int) off;
+                long len = (b[i] & 0xFFL) << 24 | (b[i + 1] & 0xFFL) << 16 | (b[i + 2] & 0xFFL) << 8 | (b[i + 3] & 0xFFL);
+                boolean iend = b[i + 4] == 'I' && b[i + 5] == 'E' && b[i + 6] == 'N' && b[i + 7] == 'D';
+                off += 12 + len;
+                if (iend) {
+                    if (off + 4 > b.length) { if (!complete) return NEED_MORE; break; }
+                    int at = locate(b, (int) off);
+                    if (at > 0) return at;
+                    break;
+                }
+                if (len > 64L * 1024 * 1024) break; // not really a PNG
+            }
+        } else if ("WEBP".equals(kind)) {
+            long size = (b[4] & 0xFFL) | (b[5] & 0xFFL) << 8 | (b[6] & 0xFFL) << 16 | (b[7] & 0xFFL) << 24;
+            long end = 8 + size + (size & 1);
+            if (end + 4 <= b.length) {
+                int at = locate(b, (int) end);
+                if (at > 0) return at;
+            } else if (!complete && end < 8L * 1024 * 1024 && tsStart(b, 0, b.length, 4) < 0) {
+                return NEED_MORE;
+            }
+        }
+        // Anything else in front: the first place where TS packets line up.
+        int ts = tsStart(b, 0, b.length, 4);
+        if (ts <= 0) ts = tsStart(b, 0, 2048, 3); // a short piece
+        if (ts > 0) return ts;
+        if (!complete && kind != null) return NEED_MORE;
+        return 0;
     }
 
     /** What a video piece really is, for the log: "TS", "fMP4", "TS after 70 bytes (disguised as PNG)", or its first bytes. */
     static String describePiece(byte[] b, String contentType) {
         String f = sniffFormat(b);
         if (f != null) return f.equals("fmp4") ? "fMP4" : f.toUpperCase(Locale.ROOT);
-        String looks = b == null || b.length < 4 ? null
-                : (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' ? "PNG"
-                : (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 ? "JPEG"
-                : b[0] == 'G' && b[1] == 'I' && b[2] == 'F' ? "GIF"
-                : b[0] == 'B' && b[1] == 'M' ? "BMP"
-                : b[0] == '<' ? "a web page"
-                : null;
-        int ts = tsStart(b);
+        String looks = imageKind(b);
+        int at = payloadStart(b, true);
         String type = contentType == null || contentType.isEmpty() ? "" : ", served as " + contentType;
-        if (ts > 0) return "TS after " + ts + " bytes" + (looks != null ? " (disguised as " + looks + ")" : "") + type;
-        return "unknown" + (looks != null ? " (" + looks + ")" : "") + ": starts " + StreamSniff.hex(b, 8) + type;
+        if (at > 0) {
+            String pf = formatAt(b, at);
+            return (pf == null || pf.equals("ts") ? "TS" : pf.equals("fmp4") ? "fMP4" : pf.toUpperCase(Locale.ROOT)) + " after " + at + " bytes"
+                    + (looks != null ? " (disguised as " + looks + ")" : "") + type;
+        }
+        return "unknown" + (looks != null ? " (" + looks + ")" : "") + ": starts " + StreamSniff.hex(b, 8) + type
+                + (b != null && b.length < 65536 ? " (only " + b.length + " bytes looked at)" : "");
+    }
+
+    /**
+     * What a piece's disguise means for the TV: {payloadAt, hidden}. Hidden: the video sits deeper than the TV's
+     * player looks, or the piece looks like an image and no video was found in it.
+     */
+    static int[] disguiseOf(byte[] b, boolean complete) {
+        if (b == null || sniffFormat(b) != null) return new int[]{0, 0};
+        int at = payloadStart(b, complete);
+        boolean hidden = at >= TV_COPES_WITH || at <= 0 && imageKind(b) != null;
+        return new int[]{Math.max(at, 0), hidden ? 1 : 0};
     }
 
     /** What the first bytes of a piece say it is: ts, fmp4, aac (packed audio), webm; else null. */
@@ -600,6 +706,9 @@ final class StreamProbe {
         String refused;
         String cors, format, pieces, issuer;
         boolean corsChecked, corsOk, live;
+        /** The pieces hide their video deeper than the TV's player looks; where it starts (0 if not found). */
+        boolean hidden;
+        int payloadAt;
     }
 
     private static final Map<String, Info> INFO = new ConcurrentHashMap<>();
@@ -636,7 +745,13 @@ final class StreamProbe {
                     List<Segment> one = pickSegments(m, 1);
                     try {
                         Fetched seg = fetch(one.get(0).url, tvHeaders(), 4096, true);
+                        // Not plain video: look deeper (a real image in front can be many KB).
+                        if (sniffFormat(seg.body) == null && !seg.complete) seg = fetch(one.get(0).url, tvHeaders(), INSPECT_DEEP, true);
                         tmp.noteCors(seg);
+                        int[] d = disguiseOf(seg.body, seg.complete);
+                        in.payloadAt = d[0];
+                        in.hidden = d[1] == 1 && m.keyMethod == null;
+                        if (in.format == null && d[0] > 0) in.format = formatAt(seg.body, d[0]);
                         if (in.format == null) in.format = sniffFormat(seg.body);
                         in.pieces = describePiece(seg.body, seg.contentType);
                         if (seg.issuer != null && !seg.issuer.equals(in.issuer)) in.issuer = in.issuer + " / pieces: " + seg.issuer;
@@ -662,6 +777,7 @@ final class StreamProbe {
         TvLog.i("tvcheck", TvLog.url(url) + ": " + (in.refused != null ? "refused (" + in.refused + ")" : "ok")
                 + " · format " + (in.format == null ? "?" : in.format)
                 + (in.pieces == null ? "" : " · pieces " + in.pieces)
+                + (in.hidden ? " · hidden too deep for the TV" : "")
                 + (in.issuer == null ? "" : " · certificate by " + in.issuer)
                 + (in.corsChecked ? " · CORS " + in.cors + (in.corsOk ? "" : " (the TV's player may be refused)") : ""));
         return in;
@@ -674,6 +790,11 @@ final class StreamProbe {
         Info in = url == null ? null : INFO.get(url);
         return in == null ? null : in.format;
     }
+
+    static final int INSPECT_DEEP = 768 * 1024;
+
+    /** What inspect() found for [url], if it ran; else null. */
+    static Info info(String url) { return url == null ? null : INFO.get(url); }
 
     static boolean inspected(String url) { return url != null && INFO.containsKey(url); }
 

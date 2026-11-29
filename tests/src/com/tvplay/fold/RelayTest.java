@@ -51,6 +51,30 @@ public class RelayTest {
         return b;
     }
 
+    /** A real PNG (several KB of chunks, ending with IEND) with a TS stream after it, as some servers send. */
+    static byte[] pngThenTs(int imageData, int packets) {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        o.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 0, 8);
+        chunk(o, "IHDR", new byte[13]);
+        byte[] idat = new byte[imageData];
+        for (int i = 0; i < idat.length; i++) idat[i] = (byte) (i * 31 + 7); // never three 0x47 188 apart by chance here
+        for (int i = 0; i < idat.length; i++) if (idat[i] == 0x47) idat[i] = 0x48;
+        chunk(o, "IDAT", idat);
+        chunk(o, "IEND", new byte[0]);
+        byte[] ts = new byte[packets * 188];
+        for (int i = 0; i < packets; i++) ts[i * 188] = 0x47;
+        o.write(ts, 0, ts.length);
+        return o.toByteArray();
+    }
+
+    static void chunk(java.io.ByteArrayOutputStream o, String type, byte[] data) {
+        int n = data.length;
+        o.write(new byte[]{(byte) (n >>> 24), (byte) (n >>> 16), (byte) (n >>> 8), (byte) n}, 0, 4);
+        o.write(type.getBytes(StandardCharsets.ISO_8859_1), 0, 4);
+        o.write(data, 0, n);
+        o.write(new byte[4], 0, 4);
+    }
+
     @Before public void setUp() throws Exception {
         app = RuntimeEnvironment.getApplication();
         Prefs.sp(app).edit().clear().putBoolean("d.notifask", true).putBoolean(GoogleHome.HINT_PREF, true).commit();
@@ -62,7 +86,7 @@ public class RelayTest {
         cdn.createContext("/", ex -> {
             String p = ex.getRequestURI().getPath();
             // Like the servers that refuse the TV: only the website's own player (its Referer) gets the stream.
-            if (!"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
+            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
                 refusedNoReferer.incrementAndGet();
                 ex.sendResponseHeaders(403, -1);
                 ex.close();
@@ -73,6 +97,8 @@ public class RelayTest {
             if (p.endsWith("/master.m3u8")) body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720\nlow/index.m3u8?t=1\n".getBytes(StandardCharsets.UTF_8);
             else if (p.endsWith("/low/index.m3u8")) body = ("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nseg7.png\n"
                     + "#EXTINF:4,\nhttps://pieces.example/seg8.ts\n").getBytes(StandardCharsets.UTF_8);
+            else if (p.equals("/deep/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nbig7.png\n".getBytes(StandardCharsets.UTF_8);
+            else if (p.endsWith("/big7.png")) { body = pngThenTs(200000, 40); type = "image/png"; }
             else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
             else { ex.sendResponseHeaders(404, -1); ex.close(); return; }
             ex.getResponseHeaders().add("Content-Type", type);
@@ -181,24 +207,24 @@ public class RelayTest {
     @Test public void tvRefusesTheStream_itGoesThroughThePhone_onTheSameCast() throws Exception {
         ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
         tv.start();
+        // The stream's server lets the TV in, but the TV's player refuses the stream.
         final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),
-                base + "/live/master.m3u8", CastMedia.HLS, "CH 1");
-        Map<String, String> player = new HashMap<>();
-        player.put("Referer", "https://player.example/embed/1");
-        s.sourceHeaders = player;
-        int id = tv.next("LOAD").getInt("requestId");
-        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + id + "}");
-        JSONObject load = tv.next("LOAD"); // the format couldn't be checked (the server refuses the TV): once without a hint
+                base + "/open/master.m3u8", CastMedia.HLS, "CH 1");
+        JSONObject load = tv.next("LOAD");
+        assertEquals(base + "/open/master.m3u8", load.getJSONObject("media").getString("contentId"));
         tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
         load = tv.next("LOAD");
+        if (!TvRelay.isRelay(load.getJSONObject("media").getString("contentId"))) {
+            // (when the pieces' format couldn't be read, the TV is first asked once more without naming one)
+            tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
+            load = tv.next("LOAD");
+        }
         String via = load.getJSONObject("media").getString("contentId");
         assertTrue(via, TvRelay.isRelay(via));
         assertNull(s.state.error);
         assertTrue(s.viaPhone());
-        assertEquals("the stream's own address for the phone's screens", base + "/live/master.m3u8", s.sourceUrl());
-        // The TV can play it now: the playlist comes through the phone.
-        Object[] r = get(via, "GET");
-        assertEquals(200, r[0]);
+        assertEquals("the stream's own address for the phone's screens", base + "/open/master.m3u8", s.sourceUrl());
+        assertEquals(200, get(via, "GET")[0]);
         assertTrue(TvLog.text(), TvLog.text().contains("sending it through the phone"));
         // If even that fails, it says so (and the channel can try another server).
         tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
@@ -207,6 +233,65 @@ public class RelayTest {
         // The cast ended: the relay stops by itself.
         ShadowLooper.idleMainLooper(6, java.util.concurrent.TimeUnit.SECONDS);
         assertFalse(TvRelay.active());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void serverRefusesTheTv_orHidesVideoInImages_goesThroughThePhoneFromTheStart() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Chromecast.Device d = new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null);
+        // Only the website's player gets this one (403 for the TV): the first thing the TV is sent is the phone's address.
+        final Chromecast.Session s = Chromecast.cast(app, d, base + "/live/master.m3u8", CastMedia.HLS, "CH 1");
+        Map<String, String> player = new HashMap<>();
+        player.put("Referer", "https://player.example/embed/1");
+        s.sourceHeaders = player;
+        String via = tv.next("LOAD").getJSONObject("media").getString("contentId");
+        assertTrue(via, TvRelay.isRelay(via));
+        assertEquals(200, get(via, "GET")[0]);
+        assertTrue(TvLog.text(), TvLog.text().contains("its server refuses the TV"));
+
+        // Video hidden inside real PNG images, deeper than the TV's player looks: through the phone too, unwrapped.
+        StreamProbe.Info in = StreamProbe.inspect(base + "/deep/index.m3u8");
+        assertTrue(in.pieces, in.hidden && in.payloadAt > 200000);
+        assertEquals("ts", in.format);
+        assertTrue(in.pieces, in.pieces.startsWith("TS after " + in.payloadAt + " bytes (disguised as PNG)"));
+        s.switchTo(base + "/deep/index.m3u8", CastMedia.HLS);
+        String deep = tv.next("LOAD").getJSONObject("media").getString("contentId");
+        assertTrue(deep, TvRelay.isRelay(deep));
+        assertTrue(TvLog.text(), TvLog.text().contains("hidden inside images"));
+        String media = new String((byte[]) get(deep, "GET")[1], StandardCharsets.UTF_8);
+        String seg = media.split("\n")[4];
+        Object[] r = get(seg, "GET");
+        byte[] piece = (byte[]) r[1];
+        assertEquals("only the video reaches the TV", 40 * 188, piece.length);
+        assertEquals(0x47, piece[0] & 0xFF);
+        assertEquals("video/mp2t", ((Map<String, String>) r[2]).get("content-type"));
+        assertEquals(String.valueOf(40 * 188), ((Map<String, String>) r[2]).get("content-length"));
+    }
+
+    @Test public void findsTheVideoBehindADisguise() {
+        byte[] deep = pngThenTs(50000, 10);
+        int at = StreamProbe.payloadStart(deep, true);
+        assertEquals(deep.length - 10 * 188, at);
+        assertEquals("cut off inside the image: more is needed", StreamProbe.NEED_MORE, StreamProbe.payloadStart(java.util.Arrays.copyOf(deep, 4096), false));
+        assertEquals(1, StreamProbe.disguiseOf(deep, true)[1]);
+        // A few bytes in front: the TV's player copes with that itself.
+        assertEquals(70, StreamProbe.payloadStart(disguisedTs(), true));
+        assertEquals(0, StreamProbe.disguiseOf(disguisedTs(), true)[1]);
+        // Plain video: nothing to do. An image with no video in it: hidden, not fixable.
+        assertEquals(0, StreamProbe.payloadStart(QualityTest.ts(1880), false));
+        byte[] justPng = java.util.Arrays.copyOf(deep, deep.length - 10 * 188);
+        assertArrayEquals(new int[]{0, 1}, StreamProbe.disguiseOf(justPng, true));
+        // The tester's verdicts.
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true; r.tvOk = true; r.hiddenPieces = true; r.payloadAt = at; r.relayOn = true;
+        assertFalse(r.playsOnTv());
+        assertTrue(r.tvLine(), r.tvLine().startsWith("📡 plays through your phone (its video is hidden inside images"));
+        StreamProbe.Result plain = new StreamProbe.Result();
+        plain.ok = true; plain.tvOk = true;
+        assertTrue(plain.score() > r.score());
+        r.relayOn = false;
+        assertTrue(r.tvLine(), r.tvLine().startsWith("⚠ video hidden inside images"));
     }
 
     @Test public void serverTester_ranksPhoneRelayedServersAfterTheOnesTheTvGets() {

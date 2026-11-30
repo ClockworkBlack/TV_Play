@@ -132,7 +132,17 @@ final class TvHistory {
     }
 
     private static JSONObject load(Context c) {
-        try { return new JSONObject(Prefs.sp(c).getString(PREF, "{}")); } catch (JSONException e) { return new JSONObject(); }
+        JSONObject o;
+        try { o = new JSONObject(Prefs.sp(c).getString(PREF, "{}")); } catch (JSONException e) { o = new JSONObject(); }
+        // Before 4.12 a cast from the browser screens went through the phone without the player's headers, so its
+        // refusals were the phone's, not the TV's: those records are dropped once.
+        if (!Prefs.sp(c).getBoolean(PREF + ".v412", false)) {
+            java.util.List<String> drop = new java.util.ArrayList<>();
+            for (Iterator<String> it = o.keys(); it.hasNext(); ) { String k = it.next(); if (k.startsWith(PHONE)) drop.add(k); }
+            for (String k : drop) o.remove(k);
+            Prefs.sp(c).edit().putString(PREF, o.toString()).putBoolean(PREF + ".v412", true).apply();
+        }
+        return o;
     }
 
     static void clear(Context c) { Prefs.sp(c).edit().remove(PREF).apply(); }

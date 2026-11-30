@@ -234,7 +234,10 @@ public class TvBrowserActivity extends Activity {
             }
             @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 // Runs on a background thread for every image, script and frame the page asks for.
-                if (CastMedia.classify(r.getUrl()) != null && r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
+                if (CastMedia.classify(r.getUrl()) != null && r.getRequestHeaders() != null) {
+                    lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
+                    Chromecast.noteHeaders(r.getUrl().toString(), r.getRequestHeaders());
+                }
                 Servers.noteRequest(r);
                 noteMedia(r.getUrl());
                 if (castMode && !r.isForMainFrame()) sniffLater(r);
@@ -846,6 +849,7 @@ public class TvBrowserActivity extends Activity {
                     if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
                         TvLog.i("browser", "a playlist without a playlist address: " + TvLog.url(url));
                         if (headers != null) lastStreamHeaders = headers;
+                        Chromecast.noteHeaders(url, headers);
                         noteFound(new CastMedia.Found(url, StreamSniff.castType(kind)), Uri.parse(url));
                     }
                 }

@@ -655,7 +655,12 @@ final class Chromecast {
                         break;
                 }
                 if (!youtube() && "LOAD_FAILED".equals(t) && retryWithoutHint()) return;
-                if (!youtube() && "LOAD_FAILED".equals(t) && !url.equals(failedUrl)) { failedUrl = url; TvHistory.failed(c, url, "LOAD_FAILED"); }
+                if (!youtube() && "LOAD_FAILED".equals(t) && !url.equals(failedUrl)) {
+                    failedUrl = url;
+                    // The stream's server refused the phone: that says nothing about what the TV can play.
+                    if (TvRelay.isRelay(url) && TvRelay.upstreamRefused() != null) TvLog.i("tvhistory", "not counted: the stream's server refused the phone (" + TvRelay.upstreamRefused() + ")");
+                    else TvHistory.failed(c, url, "LOAD_FAILED");
+                }
                 failPlay();
             } else if ("LAUNCH_ERROR".equals(t)) {
                 fail("The TV wouldn't start its video player. Make sure Chromecast is on in the TV's settings.");
@@ -901,7 +906,9 @@ final class Chromecast {
             if (relayInstead()) return;
             failReported = url;
             fail(TvRelay.isRelay(url)
-                    ? "The TV couldn't play this video, even through your phone. Try another server, or the HDMI cable."
+                    ? (TvRelay.upstreamRefused() != null
+                        ? "The video's server refused your phone too (" + TvRelay.upstreamRefused() + "). Try another server, or the HDMI cable."
+                        : "The TV couldn't play this video, even through your phone. Try another server, or the HDMI cable.")
                     : "The TV couldn't play this video. The site may protect its stream; use the HDMI cable for this one.");
         }
 
@@ -1069,7 +1076,20 @@ final class Chromecast {
      * The headers the phone relay sends for [url]: the website player's own ([player], when known) with the
      * browser's identity and cookies, else the page's ([page]) as the phone's own player would send them.
      */
+    /** The request headers the page's own player sent for each stream address found (the newest 40). */
+    private static final Map<String, Map<String, String>> PLAYER_HEADERS = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, Map<String, String>>(16, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, Map<String, String>> e) { return size() > 40; }
+            });
+
+    /** Remembers what the page's player sent for [url] (its Referer, Origin…), for the phone relay. */
+    static void noteHeaders(String url, Map<String, String> headers) {
+        if (url != null && headers != null && !headers.isEmpty()) PLAYER_HEADERS.put(url, new java.util.HashMap<>(headers));
+    }
+
     static Map<String, String> relayHeaders(Context c, String url, String page, Map<String, String> player) {
+        // Whatever screen cast it, the relay asks as the page's own player did (else, as from the page).
+        if (player == null || player.isEmpty()) player = PLAYER_HEADERS.get(url);
         Map<String, String> h = new java.util.LinkedHashMap<>();
         if (player != null && !player.isEmpty()) {
             for (Map.Entry<String, String> e : player.entrySet()) {

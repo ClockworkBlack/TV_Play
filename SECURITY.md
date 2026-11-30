@@ -55,6 +55,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.12
+
+- The request headers a page's player sent for a stream (Referer, Origin…) are kept in memory for the newest 40
+  stream addresses, so the phone relay can ask the same way whichever screen started the cast. Never written to disk.
+- Through-the-phone records made before 4.12 are dropped once (they recorded the stream server refusing the phone,
+  not the TV).
+
 ### Changed in 4.11
 
 - The phone relay also accepts a player's JSON list of pieces as the stream's playlist and hands the TV the same

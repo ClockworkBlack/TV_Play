@@ -385,6 +385,7 @@ final class StreamFinder implements Servers.Page {
     /** A stream address seen on the hidden page (background thread). */
     private void found(final CastMedia.Found f, WebResourceRequest r, final int g) {
         if (r.getRequestHeaders() != null) lastStreamHeaders = new java.util.HashMap<>(r.getRequestHeaders());
+        Chromecast.noteHeaders(f.url, r.getRequestHeaders());
         lastStream = f.url;
         lastStreamAt = SystemClock.uptimeMillis();
         h.post(new Runnable() { @Override public void run() { if (g == generation) sawMedia(f); } });

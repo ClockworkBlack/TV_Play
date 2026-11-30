@@ -108,6 +108,13 @@ final class TvRelay {
 
     static synchronized boolean active() { return current != null && !current.closed; }
 
+    /** "server said 403" if the stream's server refused the phone's playlist request in the last 30 s, else null. */
+    static String upstreamRefused() {
+        Server s = current;
+        if (s == null || s.refusedCode == 0 || android.os.SystemClock.elapsedRealtime() - s.refusedAt > 30000) return null;
+        return "server said " + s.refusedCode;
+    }
+
     /** "12 MB to the TV, 30 pieces" or null. */
     static String status() {
         Server s = current;
@@ -369,11 +376,18 @@ final class TvRelay {
             if (complaints.incrementAndGet() <= 20) TvLog.w("relay", what);
         }
 
+        /** The stream's server refused the phone ([code]), just now. */
+        void refusedUpstream(int code) { refusedCode = code; refusedAt = android.os.SystemClock.elapsedRealtime(); }
+
+        volatile int refusedCode;
+        volatile long refusedAt;
+
         private void playlist(final Item e, OutputStream out, boolean body) throws IOException {
             HttpURLConnection h = open(e, null);
             try {
                 int code = h.getResponseCode();
                 if (code / 100 != 2) {
+                    refusedUpstream(code);
                     complain("the stream's server said " + code + " to the phone for " + TvLog.url(e.url));
                     head(out, 502, "Bad Gateway", null, 0, null);
                     return;
@@ -409,6 +423,7 @@ final class TvRelay {
             try {
                 int code = h.getResponseCode();
                 if (code / 100 != 2) {
+                    if (code == 401 || code == 403) refusedUpstream(code);
                     complain("the stream's server said " + code + " to the phone for a piece");
                     head(out, code == 404 ? 404 : 502, code == 404 ? "Not Found" : "Bad Gateway", null, 0, null);
                     return;

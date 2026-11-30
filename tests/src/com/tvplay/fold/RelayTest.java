@@ -314,6 +314,32 @@ public class RelayTest {
         assertTrue(r.tvLine(), r.tvLine().startsWith("⚠ video hidden inside images"));
     }
 
+    @Test public void castFromAnyScreen_theRelayAsksAsThePagesPlayerDid() throws Exception {
+        String url = base + "/live/master.m3u8";
+        // Without the player's headers the stream's server refuses the phone: the relay says so, and it isn't the TV's fault.
+        String bare = TvRelay.relay(app, "127.0.0.1", url, Chromecast.relayHeaders(app, url, "https://site.example/game", null));
+        assertEquals(502, get(bare, "GET")[0]);
+        assertEquals("server said 403", TvRelay.upstreamRefused());
+        TvRelay.stop();
+        // Found on a page (the browser screens or the hidden page), its player's headers are remembered for the relay.
+        Map<String, String> sent = new HashMap<>();
+        sent.put("Referer", "https://player.example/embed/1");
+        Chromecast.noteHeaders(url, sent);
+        Map<String, String> h = Chromecast.relayHeaders(app, url, "https://site.example/game", null);
+        assertEquals("https://player.example/embed/1", h.get("Referer"));
+        String via = TvRelay.relay(app, "127.0.0.1", url, h);
+        assertEquals(200, get(via, "GET")[0]);
+        assertNull(TvRelay.upstreamRefused());
+    }
+
+    @Test public void phoneRecordsFromBefore412_areDroppedOnce() {
+        Prefs.sp(app).edit().putString(TvHistory.PREF, "{\"phone:cdn.example\":[0,2,1],\"cdn.example\":[3,0,1]}").remove(TvHistory.PREF + ".v412").commit();
+        assertArrayEquals(new int[]{0, 0, 0}, TvHistory.ofPhone(app, "https://cdn.example/a.json"));
+        assertArrayEquals("the TV's own record stays", new int[]{3, 0, 0}, TvHistory.of(app, "https://cdn.example/a.json"));
+        TvHistory.failed(app, "https://other.example/x.m3u8", "LOAD_FAILED");
+        assertArrayEquals(new int[]{0, 1, 0}, TvHistory.of(app, "https://other.example/x.m3u8"));
+    }
+
     @Test public void jsonPlaylist_theTvGetsItAsHls_throughThePhone() throws Exception {
         String via = TvRelay.relay(app, "127.0.0.1", base + "/open/live.json", new HashMap<>());
         Object[] r = get(via, "GET");

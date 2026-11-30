@@ -131,4 +131,66 @@ public class TsCheckTest {
         assertEquals(0, r.packets);
         assertFalse(r.playable());
     }
+
+    /** A small real PNG (signature, IHDR, IDAT, IEND). */
+    static byte[] png(int data) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 0, 8);
+        chunk(o, "IHDR", new byte[13]);
+        byte[] d = new byte[data];
+        for (int k = 0; k < d.length; k++) d[k] = (byte) (k * 13 + 5 == 0x47 ? 1 : k * 13 + 5);
+        chunk(o, "IDAT", d);
+        chunk(o, "IEND", new byte[0]);
+        return o.toByteArray();
+    }
+
+    static void chunk(ByteArrayOutputStream o, String type, byte[] data) {
+        int n = data.length;
+        o.write(new byte[]{(byte) (n >>> 24), (byte) (n >>> 16), (byte) (n >>> 8), (byte) n}, 0, 4);
+        o.write(type.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), 0, 4);
+        o.write(data, 0, n);
+        o.write(new byte[4], 0, 4);
+    }
+
+    @Test public void imagesWovenIntoThePiece_areTakenOut_andThePiecePlays() {
+        // The video cut at odd places, with an image between the parts (and one behind), as a server might.
+        byte[] ts = piece(true, false, 0, 42);
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(ts, 0, 300);
+        byte[] img = png(900);
+        o.write(img, 0, img.length);
+        o.write(ts, 300, 1000);
+        o.write(img, 0, img.length);
+        o.write(ts, 1300, ts.length - 1300);
+        byte[] tail = png(5000);
+        o.write(tail, 0, tail.length);
+        byte[] woven = o.toByteArray();
+        TsCheck.Report r = TsCheck.inspect(woven, 0, woven.length);
+        assertFalse(r.playable());
+        assertEquals(3, r.pngs);
+        assertTrue(r.layout(), r.layout().contains("gap 1: 89 50 4E 47") || r.layout().contains("|.PNG"));
+        StringBuilder how = new StringBuilder();
+        byte[] fixed = TsCheck.repair(woven, 0, woven.length, r, how);
+        assertArrayEquals(how.toString(), ts, fixed);
+        assertTrue(how.toString(), how.toString().startsWith("took the images out, then kept the TS packets"));
+        assertTrue(TsCheck.inspect(fixed, 0, fixed.length).playable());
+        // A clean piece is left as it is.
+        TsCheck.Report clean = TsCheck.inspect(ts, 0, ts.length);
+        assertNull(TsCheck.repair(ts, 0, ts.length, clean, new StringBuilder()));
+    }
+
+    @Test public void theLayout_saysWhereThePacketsAreAndWhatsBetween() {
+        byte[] ts = piece(true, false, 0, 42);
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(ts, 0, 188 * 4);
+        o.write(new byte[]{'J', 'U', 'N', 'K', 1, 2, 3}, 0, 7);
+        o.write(ts, 188 * 4, ts.length - 188 * 4);
+        byte[] b = o.toByteArray();
+        TsCheck.Report r = TsCheck.inspect(b, 0, b.length);
+        String l = r.layout();
+        assertTrue(l, l.startsWith("100% packets · starts 47 40 00"));
+        assertTrue(l, l.contains("runs 4pk@0+7 10pk@759+0"));
+        assertTrue(l, l.contains("gap 1: 4A 55 4E 4B 01 02 03 47"));
+        assertTrue(l, l.contains("PIDs 0×1 256×1 257×11(PES E0) 258×1(PES C0)"));
+    }
 }

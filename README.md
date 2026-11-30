@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.16.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.16.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.17.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -127,9 +127,12 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   that the TV copes with; a whole image it doesn't. TV Play finds the video inside, the server tester says so
   ("📡 plays through your phone (its video is hidden inside images…)"), and such streams go through the phone from
   the start, unwrapped. Each TS piece is read whole by the phone, checked packet by packet (its tables and their
-  checksums, the streams it carries, scrambled packets, whether the video starts where a decoder can), cleaned of
-  anything that isn't TS, and sent with its exact size; the first piece's check goes to the log, and if the TV
-  refuses the stream anyway, so does everything it asked the phone for.
+  checksums, the streams it carries, scrambled packets, whether the video starts where a decoder can), repaired
+  where it can be (images woven in between its parts taken out, anything else that isn't TS left out; whichever
+  lines up more of it), and sent with its exact size. The first piece's check, and where its packets are and what
+  lies between them, go to the log; if the TV refuses the stream anyway, so does everything it asked the phone for.
+- **Switching servers while casting:** the server switched away from keeps reloading its playlists for a moment;
+  the TV no longer follows to those, only to the new server's own video.
 - **Server tests on a slow connection or in the background:** a server whose page didn't react to the click is
   clicked once more; one whose frames are still loading gets up to 20 s instead of 10; and the hidden page keeps
   running at full priority while TV Play is in the background. Out of sight it keeps a TV-sized viewport and acts as
@@ -194,7 +197,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-158 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+160 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

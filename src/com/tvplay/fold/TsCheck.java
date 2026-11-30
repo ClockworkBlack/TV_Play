@@ -33,6 +33,41 @@ final class TsCheck {
         boolean adtsOk, audioPesSeen;
         /** Seconds of video in this piece (first to last PTS), 0 if unknown. */
         double videoSeconds;
+        /** PID → {packets, PES stream id seen at a unit start (-1 if none)}. */
+        final Map<Integer, int[]> pids = new LinkedHashMap<>();
+        /** The first stretches of lined-up packets: {offset, packets, bytes out of line after it}. */
+        final List<int[]> runs = new ArrayList<>();
+        /** What the first few out-of-line stretches start with (hex and letters). */
+        final List<String> gapHeads = new ArrayList<>();
+        /** Image signatures inside the piece (PNG, WebP), and PNG chunk names seen. */
+        int pngs, webps, chunkNames;
+        String head;
+
+        /** The share of the piece that's lined-up packets. */
+        double coverage() { return bytes == 0 ? 0 : packets * (double) PACKET / bytes; }
+
+        /** Where the packets are and what's between them, for the log. */
+        String layout() {
+            StringBuilder b = new StringBuilder();
+            b.append(String.format(Locale.US, "%.0f%% packets", coverage() * 100));
+            if (head != null) b.append(" · starts ").append(head);
+            if (!runs.isEmpty()) {
+                b.append(" · runs");
+                for (int[] r : runs) b.append(String.format(Locale.US, " %dpk@%d+%d", r[1], r[0], r[2]));
+            }
+            for (int i = 0; i < gapHeads.size(); i++) b.append(" · gap ").append(i + 1).append(": ").append(gapHeads.get(i));
+            if (pngs > 0 || webps > 0 || chunkNames > 0) b.append(String.format(Locale.US, " · inside: %d PNG, %d WebP, %d PNG chunk names", pngs, webps, chunkNames));
+            if (!pids.isEmpty()) {
+                b.append(" · PIDs");
+                int n = 0;
+                for (Map.Entry<Integer, int[]> e : pids.entrySet()) {
+                    if (n++ == 6) { b.append(" …"); break; }
+                    b.append(' ').append(e.getKey()).append('×').append(e.getValue()[0]);
+                    if (e.getValue()[1] >= 0) b.append(String.format(Locale.US, "(PES %02X)", e.getValue()[1]));
+                }
+            }
+            return b.toString();
+        }
 
         /** Clean: everything lines up, tables intact, nothing scrambled, the video starts where a decoder can. */
         boolean playable() {
@@ -118,7 +153,10 @@ final class TsCheck {
         int first = findSync(b, p, end);
         if (first < 0) return r;
         r.leading = first - p;
+        r.head = hex(b, off, end, 12);
+        scanImages(b, off, end, r);
         p = first;
+        int runStart = p, runPackets = 0;
         boolean firstPacket = true;
         Map<Integer, ByteArrayOutputStream> pes = new LinkedHashMap<>();
         Map<Integer, Boolean> pesDone = new LinkedHashMap<>();
@@ -128,21 +166,31 @@ final class TsCheck {
             if (end - p < PACKET) { r.trailing += end - p; break; }
             if (!packetAt(b, p, end)) {
                 int next = findSync(b, p + 1, end);
+                int gap = (next < 0 ? end : next) - p;
+                if (r.runs.size() < 10) r.runs.add(new int[]{runStart - off, runPackets, gap});
+                if (r.gapHeads.size() < 3) r.gapHeads.add(hex(b, p, end, 16));
                 if (next < 0) { r.trailing += end - p; break; }
                 r.badSync++;
                 p = next;
+                runStart = p;
+                runPackets = 0;
                 continue;
             }
             r.packets++;
+            runPackets++;
             int pid = (b[p + 1] & 0x1F) << 8 | (b[p + 2] & 0xFF);
             boolean start = (b[p + 1] & 0x40) != 0;
+            int[] pc = r.pids.get(pid);
+            if (pc == null && r.pids.size() < 32) { pc = new int[]{0, -1}; r.pids.put(pid, pc); }
             int tsc = (b[p + 3] >> 6) & 3;
             int afc = (b[p + 3] >> 4) & 3;
             if (tsc != 0) r.scrambled++;
             int payload = p + 4;
             if (afc == 2 || afc == 3) payload += 1 + (b[p + 4] & 0xFF);
+            if (pc != null) pc[0]++;
             if (afc == 2 || payload >= p + PACKET) { p += PACKET; firstPacket = false; continue; }
             int pl = p + PACKET - payload;
+            if (pc != null && start && pc[1] < 0 && pl >= 4 && b[payload] == 0 && b[payload + 1] == 0 && b[payload + 2] == 1) pc[1] = b[payload + 3] & 0xFF;
             if (pid == 0 && start && !r.patSeen) {
                 r.patSeen = true;
                 r.patFirst = firstPacket;
@@ -192,6 +240,7 @@ final class TsCheck {
             firstPacket = false;
             p += PACKET;
         }
+        if (runPackets > 0 && r.runs.size() < 10) r.runs.add(new int[]{runStart - off, runPackets, 0});
         if (firstPts >= 0 && lastPts > firstPts) r.videoSeconds = (lastPts - firstPts) / 90000.0;
         ByteArrayOutputStream v = videoPid < 0 ? null : pes.get(videoPid);
         if (v != null && v.size() > 0) {
@@ -210,6 +259,112 @@ final class TsCheck {
         return r;
     }
 
+    /** [n] bytes from [p] as hex, then as letters ("89 50 4E 47 |.PNG|"). */
+    static String hex(byte[] b, int p, int end, int n) {
+        StringBuilder h = new StringBuilder(), t = new StringBuilder();
+        for (int i = p; i < Math.min(end, p + n); i++) {
+            h.append(String.format(Locale.US, "%02X ", b[i] & 0xFF));
+            int c = b[i] & 0xFF;
+            t.append(c >= 32 && c < 127 ? (char) c : '.');
+        }
+        return h.toString().trim() + " |" + t + "|";
+    }
+
+    private static final byte[] PNG_SIG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+
+    private static boolean at(byte[] b, int p, int end, byte[] what) {
+        if (p + what.length > end) return false;
+        for (int i = 0; i < what.length; i++) if (b[p + i] != what[i]) return false;
+        return true;
+    }
+
+    private static boolean ascii4(byte[] b, int p) {
+        for (int i = 0; i < 4; i++) { int c = b[p + i] & 0xFF; if (!(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')) return false; }
+        return true;
+    }
+
+    /** Counts images (PNG, WebP) and PNG chunk names (IDAT, IEND, tEXt…) inside the piece. */
+    private static void scanImages(byte[] b, int off, int end, Report r) {
+        for (int i = off; i + 8 <= end; i++) {
+            if (b[i] == (byte) 0x89 && at(b, i, end, PNG_SIG)) r.pngs++;
+            else if (b[i] == 'R' && b[i + 1] == 'I' && b[i + 2] == 'F' && b[i + 3] == 'F' && i + 12 <= end && b[i + 8] == 'W' && b[i + 9] == 'E' && b[i + 10] == 'B' && b[i + 11] == 'P') r.webps++;
+            else if (i >= off + 4 && (b[i] == 'I' || b[i] == 't' || b[i] == 'z' || b[i] == 'i') && i + 4 <= end && ascii4(b, i)) {
+                String n = new String(b, i, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+                if (n.equals("IDAT") || n.equals("IEND") || n.equals("IHDR") || n.equals("tEXt") || n.equals("zTXt") || n.equals("iTXt")) r.chunkNames++;
+            }
+        }
+    }
+
+    /**
+     * Where an image (PNG to its IEND chunk, or a WebP by its RIFF size) starting at [p] ends, or -1 if none
+     * starts there or its sizes don't add up.
+     */
+    static int imageEnd(byte[] b, int p, int end) {
+        if (at(b, p, end, PNG_SIG)) {
+            long q = p + 8;
+            while (q + 12 <= end) {
+                int i = (int) q;
+                long n = (b[i] & 0xFFL) << 24 | (b[i + 1] & 0xFFL) << 16 | (b[i + 2] & 0xFFL) << 8 | (b[i + 3] & 0xFFL);
+                if (!ascii4(b, i + 4) || n > end) return -1;
+                boolean iend = b[i + 4] == 'I' && b[i + 5] == 'E' && b[i + 6] == 'N' && b[i + 7] == 'D';
+                q += 12 + n;
+                if (iend) return q <= end ? (int) q : -1;
+            }
+            return -1;
+        }
+        if (p + 12 <= end && b[p] == 'R' && b[p + 1] == 'I' && b[p + 2] == 'F' && b[p + 3] == 'F' && b[p + 8] == 'W' && b[p + 9] == 'E' && b[p + 10] == 'B' && b[p + 11] == 'P') {
+            long size = (b[p + 4] & 0xFFL) | (b[p + 5] & 0xFFL) << 8 | (b[p + 6] & 0xFFL) << 16 | (b[p + 7] & 0xFFL) << 24;
+            long e = p + 8 + size + (size & 1);
+            return e <= end ? (int) e : -1;
+        }
+        return -1;
+    }
+
+    /** The piece with every whole image inside it (PNG, WebP) taken out. */
+    static byte[] withoutImages(byte[] b, int off, int len) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream(len);
+        int end = off + len, p = off, from = off;
+        while (p < end) {
+            int e = (b[p] == (byte) 0x89 || b[p] == 'R') ? imageEnd(b, p, end) : -1;
+            if (e > p) { o.write(b, from, p - from); p = e; from = e; }
+            else p++;
+        }
+        o.write(b, from, end - from);
+        return o.toByteArray();
+    }
+
+    /**
+     * The piece as the TV's player can best read it: left as it is if it's clean; otherwise whichever of these
+     * lines up the most of it as TS packets: only the packets kept (bytes in between left out), or the images
+     * inside it taken out first. [how] says what was done. Null when nothing helps (it's left as it is).
+     */
+    static byte[] repair(byte[] b, int off, int len, Report r, StringBuilder how) {
+        if (!r.fixable() && r.pngs == 0 && r.webps == 0) return null;
+        byte[] best = null;
+        double bestScore = score(r, len);
+        if (r.fixable()) {
+            byte[] c = clean(b, off, len);
+            Report cr = inspect(c, 0, c.length);
+            double sc = score(cr, len);
+            if (c.length > 0 && sc >= bestScore) { best = c; bestScore = sc; how.setLength(0); how.append("kept only the TS packets (").append(cr.summary()).append(')'); }
+        }
+        if (r.pngs > 0 || r.webps > 0) {
+            byte[] w = withoutImages(b, off, len);
+            byte[] c = clean(w, 0, w.length);
+            Report cr = inspect(c, 0, c.length);
+            double sc = score(cr, len);
+            if (c.length > 0 && sc > bestScore) { best = c; bestScore = sc; how.setLength(0); how.append("took the images out, then kept the TS packets (").append(cr.summary()).append(')'); }
+        }
+        return best;
+    }
+
+    /** How much of a piece's [original] bytes ended up as packets, with a bonus for intact tables. */
+    private static double score(Report r, int original) {
+        double s = original == 0 ? 0 : r.packets * (double) PACKET / original;
+        if (r.patOk && r.pmtOk) s += 0.5;
+        return s;
+    }
+
     /** The piece with everything that isn't a TS packet left out (bytes in front, between and behind). */
     static byte[] clean(byte[] b, int off, int len) {
         ByteArrayOutputStream o = new ByteArrayOutputStream(len);
@@ -221,11 +376,18 @@ final class TsCheck {
         return o.toByteArray();
     }
 
-    /** A packet starts at [p]: its sync byte, and the next packet's right after it (or less than a packet is left). */
+    /**
+     * A packet starts at [p]: its sync byte, and the next packet's right after it (or less than a packet is left).
+     * The last packet before something else is one too: in line with the packet before it, with no other packet
+     * starting inside it.
+     */
     private static boolean packetAt(byte[] b, int p, int end) {
         if ((b[p] & 0xFF) != 0x47) return false;
         int next = p + PACKET;
-        return end - next < PACKET || (b[next] & 0xFF) == 0x47;
+        if (end - next < PACKET || (b[next] & 0xFF) == 0x47) return true;
+        if (p - PACKET < 0 || (b[p - PACKET] & 0xFF) != 0x47) return false;
+        int resync = findSync(b, p + 1, end);
+        return resync < 0 || resync >= next;
     }
 
     /** The first offset from [p] where packets line up (three in a row, or as many as are left). */

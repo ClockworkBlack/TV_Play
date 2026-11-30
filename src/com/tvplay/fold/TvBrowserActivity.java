@@ -258,6 +258,7 @@ public class TvBrowserActivity extends Activity {
                     if (!site.equals(currentSite)) pageSites.clear();
                     currentSite = site;
                     media.clear();
+                    switchedFrom.clear();
                     sniffed.clear();
                     synchronized (recent) { recent.clear(); }
                     h.post(new Runnable() { @Override public void run() { updateCastBar(); } });
@@ -857,8 +858,16 @@ public class TvBrowserActivity extends Activity {
         } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
+    /** The videos of the server switched away from (their playlists, still reloading, aren't the new server's). */
+    private final java.util.Set<String> switchedFrom = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private volatile boolean loggedLeftover;
+
     void noteFound(final CastMedia.Found f, Uri u) {
         if (u.getHost() != null && AdBlock.isAdHost(u.getHost())) return; // video ads
+        if (!switchedFrom.isEmpty() && Servers.leftover(f.url, switchedFrom)) {
+            if (!loggedLeftover) { loggedLeftover = true; TvLog.i("channel", "still the server before's video (" + TvLog.url(f.url) + "); waiting for " + currentServer + "'s"); }
+            return;
+        }
         lastStream = f.url;
         lastStreamAt = SystemClock.uptimeMillis();
         for (CastMedia.Found o : media) if (o.url.equals(f.url)) return;
@@ -1078,6 +1087,16 @@ public class TvBrowserActivity extends Activity {
     /** Switches the page to [label]; the TV follows to its video (same TV, same connection). */
     void chooseServer(String label, boolean fromYou) {
         if (web == null || label == null) return;
+        if (!label.equals(currentServer)) {
+            // What the page plays now is the server before's: its player keeps reloading those playlists for a
+            // moment after the switch, and none of them is the new server's video.
+            switchedFrom.clear();
+            for (CastMedia.Found o : media) switchedFrom.add(o.url);
+            if (lastStream != null) switchedFrom.add(lastStream);
+            Chromecast.Session cs = pageCast();
+            if (cs != null && cs.sourceUrl() != null) switchedFrom.add(cs.sourceUrl());
+            loggedLeftover = false;
+        }
         currentServer = label;
         media.clear(); // the next video the page loads is this server's
         if (pageCast() != null || autoCastTv != null) channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;

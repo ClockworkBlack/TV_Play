@@ -434,10 +434,10 @@ public class RelayTest {
         assertEquals(String.valueOf(ts.length), ((Map<String, String>) r[2]).get("content-length"));
         String log = TvLog.text();
         assertTrue(log, log.contains("relay: first video piece: 2 KB, 14 packets, 7 bytes behind · PAT first · PMT ok · streams H.264@257 AAC@258 · H.264 High level 4.2"));
-        assertTrue(log, log.contains("relay: a piece had bytes that aren't video"));
+        assertTrue(log, log.contains("relay: a piece had bytes that aren't video; the phone kept only the TS packets"));
         for (int k = 0; k < 100 && !TvRelay.whatTheTvGot().contains("piece #"); k++) Thread.sleep(10);
         String got = TvRelay.whatTheTvGot();
-        assertTrue(got, got.matches("the TV asked for: playlist #\\w+ → 200, 2 listed; piece #\\w+ → 200, 2 KB \\(unwrapped\\), cleaned · its first video piece: 2 KB.*"));
+        assertTrue(got, got.matches("the TV asked for: playlist #\\w+ → 200, 2 listed; piece #\\w+ → 200, 2 KB \\(unwrapped\\), repaired · its first video piece: 2 KB.*"));
         // The TV refusing it: what it asked for, and what the first piece held, go to the log.
         tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
         ChromecastTest.waitFor(() -> s.state.error != null);

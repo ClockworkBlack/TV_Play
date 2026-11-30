@@ -528,11 +528,14 @@ final class TvRelay {
                     if (firstPiece == null) {
                         firstPiece = r.summary();
                         TvLog.i("relay", "first video piece: " + firstPiece + (r.playable() ? "" : " · ⚠ something here may stop the TV's player"));
+                        if (!r.playable()) TvLog.i("relay", "its layout: " + r.layout());
                     }
-                    if (r.fixable()) {
-                        whole = TsCheck.clean(whole, 0, whole.length);
-                        note = ", cleaned";
-                        if (!loggedFix) { loggedFix = true; TvLog.i("relay", "a piece had bytes that aren't video (" + r.summary() + "); the phone leaves them out"); }
+                    StringBuilder how = new StringBuilder();
+                    byte[] fixed = TsCheck.repair(whole, 0, whole.length, r, how);
+                    if (fixed != null) {
+                        whole = fixed;
+                        note = ", repaired";
+                        if (!loggedFix) { loggedFix = true; TvLog.i("relay", "a piece had bytes that aren't video; the phone " + how); }
                     }
                     head(out, 200, "OK", outType, whole.length, null);
                     out.write(whole);

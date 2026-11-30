@@ -199,6 +199,8 @@ final class Servers {
 
     /** When the driven page last asked for anything / for a frame (uptime ms). */
     static volatile long lastRequestAt, lastFrameAt;
+    /** The frame the driven page loaded last (its player, usually): a Referer for content checks that lack one. */
+    static volatile String lastFrameUrl;
     /** A server whose frames are still loading when the wait ends gets up to this long (slow connections). */
     static final long MAX_WAIT_MS = 20000, RECLICK_AT_MS = 4000, STILL_LOADING_MS = 5000;
 
@@ -209,8 +211,8 @@ final class Servers {
         boolean frame = accept != null && accept.contains("text/html");
         long nowUp = SystemClock.uptimeMillis();
         lastRequestAt = nowUp;
-        if (frame) lastFrameAt = nowUp;
         String u = r.getUrl().toString();
+        if (frame) { lastFrameAt = nowUp; lastFrameUrl = u; }
         if (!frame && !VIDEOISH.matcher(r.getUrl().getPath() == null ? "" : r.getUrl().getPath()).find()) return;
         synchronized (seen) {
             seen.addLast(new Object[]{SystemClock.uptimeMillis(), (frame ? "frame " : "maybe-video ") + TvLog.url(u)});
@@ -231,6 +233,7 @@ final class Servers {
         synchronized (seen) { seen.clear(); }
         lastRequestAt = 0;
         lastFrameAt = 0;
+        lastFrameUrl = null;
     }
 
     /** What pages loaded since [since] (uptime ms), for the log. */

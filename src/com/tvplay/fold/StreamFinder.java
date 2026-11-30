@@ -319,7 +319,7 @@ final class StreamFinder implements Servers.Page {
                 if (n == MAX_SNIFFS + 1) TvLog.i("finder", "content checks used up (" + MAX_SNIFFS + ") for this server; later unnamed requests aren't looked at");
                 if (n > 0 && n <= MAX_SNIFFS) {
                     String[] why = new String[1];
-                    String kind = StreamSniff.kind(u.toString(), r.getRequestHeaders(), userAgent, why);
+                    String kind = StreamSniff.kind(u.toString(), r.getRequestHeaders(), userAgent, why, Servers.lastFrameUrl);
                     if (kind == null || StreamSniff.OTHER.equals(kind) && Servers.videoish(u)) {
                         Servers.noteCheck(u, kind == null ? "couldn't fetch (" + why[0] + ")" : "not video (" + why[0] + ")");
                     }

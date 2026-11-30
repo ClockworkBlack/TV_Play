@@ -24,6 +24,8 @@ final class TvLog {
     private TvLog() {}
 
     static final int MAX_LINES = 600;
+    /** Longer lines are cut (a server test's lines carry many figures). */
+    static final int LINE_MAX = 1500;
     static final String FILE = "tvplay-log.txt";
     private static final ArrayDeque<String> lines = new ArrayDeque<>();
     private static File file;
@@ -95,7 +97,7 @@ final class TvLog {
     }
 
     private static void add(String line) {
-        lines.addLast(line.length() > 600 ? line.substring(0, 600) + "…" : line);
+        lines.addLast(line.length() > LINE_MAX ? line.substring(0, LINE_MAX) + "…" : line);
         while (lines.size() > MAX_LINES) lines.removeFirst();
     }
 

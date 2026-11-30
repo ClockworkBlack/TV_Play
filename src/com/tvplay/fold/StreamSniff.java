@@ -69,8 +69,36 @@ final class StreamSniff {
      * Same, sending the browser's [userAgent] when the page's request didn't list one (the WebView doesn't hand it
      * over), and an Origin for requests to another site (as the browser would). [why], if given, gets what went wrong.
      */
-    static String kind(String url, Map<String, String> headers, String userAgent, String[] why) {
+    static String kind(String url, Map<String, String> headers, String userAgent, String[] why) { return kind(url, headers, userAgent, why, null); }
+
+    /**
+     * Same; refused (403) without a Referer, it asks once more as from [frame] (the player's frame, which the WebView
+     * doesn't always name), the way the browser would have.
+     */
+    static String kind(String url, Map<String, String> headers, String userAgent, String[] why, String frame) {
         if (!StreamProbe.secure(url)) { if (why != null) why[0] = "not https"; return null; }
+        String[] w = new String[1];
+        int[] code = new int[1];
+        String k = fetchKind(url, headers, userAgent, w, code);
+        if (k == null && code[0] == 403 && frame != null && !has(headers, "Referer") && !frame.equals(url)) {
+            Map<String, String> h = new java.util.LinkedHashMap<>();
+            if (headers != null) h.putAll(headers);
+            h.put("Referer", frame);
+            String[] w2 = new String[1];
+            String k2 = fetchKind(url, h, userAgent, w2, code);
+            if (k2 != null) { if (why != null) why[0] = w2[0]; return k2; }
+            w[0] = w[0] + ", also with the player frame as Referer";
+        }
+        if (why != null) why[0] = w[0];
+        return k;
+    }
+
+    private static boolean has(Map<String, String> h, String name) {
+        if (h != null) for (String k : h.keySet()) if (k.equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    private static String fetchKind(String url, Map<String, String> headers, String userAgent, String[] why, int[] status) {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -82,12 +110,21 @@ final class StreamSniff {
             }
             Map<String, String> extra = browserExtras(url, headers, userAgent);
             for (Map.Entry<String, String> e : extra.entrySet()) c.setRequestProperty(e.getKey(), e.getValue());
+            boolean cookie = false;
             try {
-                String cookie = CookieManager.getInstance().getCookie(url);
-                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                String ck = CookieManager.getInstance().getCookie(url);
+                if (ck != null && !ck.isEmpty()) { c.setRequestProperty("Cookie", ck); cookie = true; }
             } catch (RuntimeException ignored) {}
             int code = c.getResponseCode();
-            if (code / 100 != 2) { if (why != null) why[0] = "HTTP " + code; return null; }
+            status[0] = code;
+            if (code / 100 != 2) {
+                // Which headers went along, for the log (names only).
+                StringBuilder sent = new StringBuilder();
+                for (String n : new String[]{"Referer", "Origin", "User-Agent"}) if (has(headers, n) || extra.containsKey(n)) sent.append(sent.length() == 0 ? "" : ", ").append(n);
+                if (cookie) sent.append(sent.length() == 0 ? "" : ", ").append("Cookie");
+                why[0] = "HTTP " + code + " (sent " + (sent.length() == 0 ? "no Referer, Origin or cookies" : sent) + ")";
+                return null;
+            }
             String type = c.getContentType() == null ? "" : c.getContentType().toLowerCase(Locale.ROOT);
             byte[] head = new byte[HEAD_BYTES];
             int got = 0;
@@ -97,10 +134,10 @@ final class StreamSniff {
             }
             byte[] b = java.util.Arrays.copyOf(head, got);
             String k = kindOf(b, type);
-            if (why != null && OTHER.equals(k)) why[0] = (type.isEmpty() ? "no type" : type) + ", starts " + hex(b, 8);
+            if (OTHER.equals(k)) why[0] = (type.isEmpty() ? "no type" : type) + ", starts " + hex(b, 8);
             return k;
         } catch (IOException | RuntimeException e) {
-            if (why != null) why[0] = StreamProbe.why(e);
+            why[0] = StreamProbe.why(e);
             return null;
         } finally {
             if (c != null) c.disconnect();

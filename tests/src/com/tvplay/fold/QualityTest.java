@@ -102,6 +102,13 @@ public class QualityTest {
                 body = fmp4(120_000);
             } else if (p.endsWith(".ts") || p.startsWith("/sh/access/")) {
                 body = ts(150_000);
+            } else if (p.startsWith("/guarded/") && ex.getRequestHeaders().getFirst("Referer") == null) {
+                // Refuses anything that doesn't come from a page (hotlink protection).
+                ex.sendResponseHeaders(403, -1);
+                ex.close();
+                return;
+            } else if (p.startsWith("/guarded/")) {
+                body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg7.js\n".getBytes();
             } else if (p.startsWith("/live/") && p.endsWith("/1234.js")) {
                 // A playlist dressed up as a script, as some sites do; its pieces too.
                 body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg7.js\n".getBytes();
@@ -488,6 +495,18 @@ public class QualityTest {
         assertEquals("loaded afresh once only", 1, log.split("loading it afresh", -1).length - 1);
         assertTrue(done[0].get("Server 1").error, done[0].get("Server 1").error.startsWith("no video started"));
         assertTrue("after loading afresh, the next server plays", done[0].get("Server 2").ok);
+    }
+
+    @Test public void contentCheck_refusedWithoutAReferer_asksAgainAsThePlayersFrame() {
+        String[] why = new String[1];
+        Map<String, String> none = new java.util.HashMap<>();
+        assertNull(StreamSniff.kind(base + "/guarded/live/1234.js", none, "Mozilla/5.0", why));
+        assertTrue(why[0], why[0].startsWith("HTTP 403 (sent User-Agent"));
+        assertEquals(StreamSniff.HLS, StreamSniff.kind(base + "/guarded/live/1234.js", none, "Mozilla/5.0", why, "https://player.example/embed/1"));
+        // A request that had its Referer isn't asked again.
+        Map<String, String> ref = new java.util.HashMap<>();
+        ref.put("Referer", "https://player.example/embed/1");
+        assertEquals(StreamSniff.HLS, StreamSniff.kind(base + "/guarded/live/1234.js", ref, null, why, null));
     }
 
     @Test public void clicks_pickTheButtonOnShow() {

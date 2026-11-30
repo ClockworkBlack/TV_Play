@@ -941,6 +941,8 @@ final class StreamProbe {
     static final int TV_COPES_WITH = 1024;
 
     private static String formatAt(byte[] b, int at) {
+        byte[] px = pixelVideo(b);
+        if (px != null) return sniffFormat(px);
         if (at < 0 || at >= b.length) return null;
         return sniffFormat(java.util.Arrays.copyOfRange(b, at, Math.min(b.length, at + 600)));
     }
@@ -1008,6 +1010,13 @@ final class StreamProbe {
         String f = sniffFormat(b);
         if (f != null) return f.equals("fmp4") ? "fMP4" : f.toUpperCase(Locale.ROOT);
         String looks = imageKind(b);
+        byte[] px = pixelVideo(b);
+        if (px != null) {
+            String pf = sniffFormat(px);
+            return (pf == null || pf.equals("ts") ? "TS" : pf.toUpperCase(Locale.ROOT)) + " in the pixels of a PNG picture ("
+                    + px.length / 1024 + " KB of video in " + b.length / 1024 + " KB)"
+                    + (contentType == null || contentType.isEmpty() ? "" : ", served as " + contentType);
+        }
         int at = payloadStart(b, true);
         String type = contentType == null || contentType.isEmpty() ? "" : ", served as " + contentType;
         if (at > 0) {
@@ -1025,10 +1034,25 @@ final class StreamProbe {
      */
     static int[] disguiseOf(byte[] b, boolean complete) {
         if (b == null || sniffFormat(b) != null) return new int[]{0, 0};
+        // The video is the picture's pixels: only decoding the whole picture gets it (the phone does that).
+        if (complete && pixelVideo(b) != null) return new int[]{b.length, 1};
         int at = payloadStart(b, complete);
         boolean hidden = at >= TV_COPES_WITH || at <= 0 && imageKind(b) != null;
         return new int[]{Math.max(at, 0), hidden ? 1 : 0};
     }
+
+    /** The video a whole PNG piece carries in its pixels (PngVideo), or null; the last answer is kept. */
+    static byte[] pixelVideo(byte[] b) {
+        if (b == null || !"PNG".equals(imageKind(b))) return null;
+        synchronized (PIXELS) {
+            if (PIXELS[0] == b) return (byte[]) PIXELS[1];
+        }
+        byte[] v = PngVideo.decode(b, null);
+        synchronized (PIXELS) { PIXELS[0] = b; PIXELS[1] = v; }
+        return v;
+    }
+
+    private static final Object[] PIXELS = new Object[2];
 
     /** What the first bytes of a piece say it is: ts, fmp4, aac (packed audio), webm; else null. */
     static String sniffFormat(byte[] b) {
@@ -1098,6 +1122,8 @@ final class StreamProbe {
                         Fetched seg = fetch(one.get(0).url, tvHeaders(), 4096, true);
                         // Not plain video: look deeper (a real image in front can be many KB).
                         if (sniffFormat(seg.body) == null && !seg.complete) seg = fetch(one.get(0).url, tvHeaders(), INSPECT_DEEP, true);
+                        // A picture whose pixels may be the video: decoding needs all of it.
+                        if (!seg.complete && "PNG".equals(imageKind(seg.body))) seg = fetch(one.get(0).url, tvHeaders(), MAX_SEGMENT, true);
                         tmp.noteCors(seg);
                         int[] d = disguiseOf(seg.body, seg.complete);
                         in.payloadAt = d[0];

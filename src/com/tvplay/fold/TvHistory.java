@@ -142,6 +142,18 @@ final class TvHistory {
             for (String k : drop) o.remove(k);
             Prefs.sp(c).edit().putString(PREF, o.toString()).putBoolean(PREF + ".v412", true).apply();
         }
+        // Before 4.20 the phone couldn't decode video hidden in pictures' pixels, so the TV refused those streams
+        // through the phone for the phone's fault: refusal-only records through the phone are dropped once.
+        if (!Prefs.sp(c).getBoolean(PREF + ".v420", false)) {
+            java.util.List<String> drop = new java.util.ArrayList<>();
+            for (Iterator<String> it = o.keys(); it.hasNext(); ) {
+                String k = it.next();
+                JSONArray a = o.optJSONArray(k);
+                if (k.startsWith(PHONE) && a != null && a.optInt(0) == 0) drop.add(k);
+            }
+            for (String k : drop) o.remove(k);
+            Prefs.sp(c).edit().putString(PREF, o.toString()).putBoolean(PREF + ".v420", true).apply();
+        }
         return o;
     }
 

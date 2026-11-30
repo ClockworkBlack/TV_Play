@@ -243,7 +243,7 @@ final class TvRelay {
         volatile long lastRequestAt = System.currentTimeMillis();
         final AtomicLong bytes = new AtomicLong();
         final AtomicInteger pieces = new AtomicInteger(), ids = new AtomicInteger(), complaints = new AtomicInteger();
-        private volatile boolean loggedPlaylist, loggedPiece, loggedStrip, loggedFix;
+        private volatile boolean loggedPlaylist, loggedPiece, loggedStrip, loggedFix, loggedPixels;
         /** The TV's first requests and what it got ("playlist 200 3 KB", "piece #4 200 1833 KB"), for the log. */
         final java.util.ArrayList<String> asked = new java.util.ArrayList<>();
         /** What the first video piece held (TsCheck), for the log. */
@@ -498,14 +498,38 @@ final class TvRelay {
                 }
                 skip = Math.max(skip, 0);
                 int got = headBytes.length;
-                if (skip > 0 && !loggedStrip) {
+                // A picture whose pixels are the video: the whole image is needed to decode it.
+                byte[] decoded = null;
+                if (!e.encrypted && body && "PNG".equals(StreamProbe.imageKind(headBytes))) {
+                    ByteArrayOutputStream all = new ByteArrayOutputStream(len > 0 && len < MAX_PIECE ? (int) len : 4 * 1024 * 1024);
+                    all.write(headBytes, 0, got);
+                    if (!complete) {
+                        int k;
+                        while ((k = in.read(buf)) > 0) {
+                            all.write(buf, 0, k);
+                            if (all.size() > MAX_PIECE) throw new IOException("piece larger than " + MAX_PIECE / 1024 / 1024 + " MB");
+                        }
+                        complete = true;
+                    }
+                    headBytes = all.toByteArray();
+                    got = headBytes.length;
+                    StringBuilder how = new StringBuilder();
+                    decoded = PngVideo.decode(headBytes, how);
+                    if (decoded != null && !loggedPixels) {
+                        loggedPixels = true;
+                        TvLog.i("relay", "the video pieces are pictures whose pixels are the video (" + how + "); the phone decodes each and hands the TV the plain video");
+                    }
+                }
+                if (decoded != null) {
+                    // (nothing to say about a disguise in front: the whole picture was the disguise)
+                } else if (skip > 0 && !loggedStrip) {
                     loggedStrip = true;
                     TvLog.i("relay", "the video pieces come disguised (" + StreamProbe.describePiece(headBytes, type) + "); the phone hands the TV the plain video");
                 } else if (skip == 0 && !loggedStrip && !e.encrypted && StreamProbe.sniffFormat(headBytes) == null) {
                     loggedStrip = true;
                     TvLog.w("relay", "couldn't find the video inside a piece (" + StreamProbe.describePiece(headBytes, type) + "); passing it on as it is");
                 }
-                String f = StreamProbe.sniffFormat(java.util.Arrays.copyOfRange(headBytes, skip, got));
+                String f = decoded != null ? StreamProbe.sniffFormat(decoded) : StreamProbe.sniffFormat(java.util.Arrays.copyOfRange(headBytes, skip, got));
                 String outType = "ts".equals(f) ? "video/mp2t" : "fmp4".equals(f) ? "video/mp4" : "aac".equals(f) ? "audio/aac"
                         : type.startsWith("video/") || type.startsWith("audio/") ? type : "application/octet-stream";
                 if (!body) {
@@ -517,23 +541,29 @@ final class TvRelay {
                 if ("ts".equals(f) && !e.encrypted) {
                     // A TS piece is read whole before the TV gets it (a few MB, a fraction of a second on the phone's
                     // Wi-Fi): checked packet by packet, cleaned of anything that isn't TS, and sent with its exact size.
-                    ByteArrayOutputStream all = new ByteArrayOutputStream(len > 0 && len < MAX_PIECE ? (int) len : 4 * 1024 * 1024);
-                    all.write(headBytes, skip, got - skip);
-                    if (!complete) {
-                        int k;
-                        while ((k = in.read(buf)) > 0) {
-                            all.write(buf, 0, k);
-                            if (all.size() > MAX_PIECE) throw new IOException("piece larger than " + MAX_PIECE / 1024 / 1024 + " MB");
+                    byte[] whole;
+                    if (decoded != null) {
+                        whole = decoded;
+                        note = ", from the picture's pixels";
+                    } else {
+                        ByteArrayOutputStream all = new ByteArrayOutputStream(len > 0 && len < MAX_PIECE ? (int) len : 4 * 1024 * 1024);
+                        all.write(headBytes, skip, got - skip);
+                        if (!complete) {
+                            int k;
+                            while ((k = in.read(buf)) > 0) {
+                                all.write(buf, 0, k);
+                                if (all.size() > MAX_PIECE) throw new IOException("piece larger than " + MAX_PIECE / 1024 / 1024 + " MB");
+                            }
                         }
+                        whole = all.toByteArray();
                     }
-                    byte[] whole = all.toByteArray();
                     TsCheck.Report r = TsCheck.inspect(whole, 0, whole.length);
                     if (firstPiece == null) {
                         firstPiece = r.summary();
                         TvLog.i("relay", "first video piece: " + firstPiece + (r.playable() ? "" : " · ⚠ something here may stop the TV's player"));
                         if (!r.playable()) TvLog.i("relay", "its layout: " + r.layout());
                     }
-                    if (!r.playable() && Samples.wanted(c)) {
+                    if (!r.playable() && decoded == null && Samples.wanted(c)) {
                         // The piece exactly as the server sent it (the disguise in front included), for working out
                         // how to undo what the phone can't yet.
                         byte[] raw = new byte[skip + whole.length];
@@ -546,7 +576,7 @@ final class TvRelay {
                     byte[] fixed = TsCheck.repair(whole, 0, whole.length, r, how);
                     if (fixed != null) {
                         whole = fixed;
-                        note = ", repaired";
+                        note += ", repaired";
                         if (!loggedFix) { loggedFix = true; TvLog.i("relay", "a piece had bytes that aren't video; the phone " + how); }
                     }
                     head(out, 200, "OK", outType, whole.length, null);
@@ -562,7 +592,7 @@ final class TvRelay {
                 pieces.incrementAndGet();
                 if (!loggedPiece) { loggedPiece = true; TvLog.i("relay", "the TV got its first video piece through the phone (" + (sent / 1024) + " KB)"); }
                 if (pieces.get() % 10 == 1) TvPlayService.update(c);
-                return "200, " + sent / 1024 + " KB" + (skip > 0 ? " (unwrapped)" : "") + note;
+                return "200, " + sent / 1024 + " KB" + (skip > 0 && decoded == null ? " (unwrapped)" : "") + note;
             } finally {
                 h.disconnect();
             }

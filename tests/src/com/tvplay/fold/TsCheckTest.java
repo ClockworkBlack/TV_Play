@@ -193,4 +193,67 @@ public class TsCheckTest {
         assertTrue(l, l.contains("gap 1: 4A 55 4E 4B 01 02 03 47"));
         assertTrue(l, l.contains("PIDs 0×1 256×1 257×11(PES E0) 258×1(PES C0)"));
     }
+
+    /** A PNG (RGB, [width] wide) whose pixel bytes are [payload] then 0xFF padding, rows filtered in turn with all 5 filters. */
+    static byte[] pixelPng(byte[] payload, int width) throws Exception {
+        int stride = width * 3, rows = (payload.length + stride - 1) / stride;
+        byte[] px = new byte[rows * stride];
+        java.util.Arrays.fill(px, (byte) 0xFF);
+        System.arraycopy(payload, 0, px, 0, payload.length);
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        for (int y = 0; y < rows; y++) {
+            int f = y % 5;
+            raw.write(f);
+            for (int x = 0; x < stride; x++) {
+                int v = px[y * stride + x] & 0xFF;
+                int a = x >= 3 ? px[y * stride + x - 3] & 0xFF : 0;
+                int b = y > 0 ? px[(y - 1) * stride + x] & 0xFF : 0;
+                int c = x >= 3 && y > 0 ? px[(y - 1) * stride + x - 3] & 0xFF : 0;
+                int pred = f == 0 ? 0 : f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) >> 1 : paeth(a, b, c);
+                raw.write((v - pred) & 0xFF);
+            }
+        }
+        java.util.zip.Deflater d = new java.util.zip.Deflater();
+        d.setInput(raw.toByteArray());
+        d.finish();
+        ByteArrayOutputStream z = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        while (!d.finished()) { int n = d.deflate(buf); z.write(buf, 0, n); }
+        byte[] zd = z.toByteArray();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 0, 8);
+        java.nio.ByteBuffer ih = java.nio.ByteBuffer.allocate(13).putInt(width).putInt(rows).put((byte) 8).put((byte) 2).put((byte) 0).put((byte) 0).put((byte) 0);
+        chunk(o, "IHDR", ih.array());
+        for (int at = 0; at < zd.length; at += 8192) chunk(o, "IDAT", java.util.Arrays.copyOfRange(zd, at, Math.min(zd.length, at + 8192)));
+        chunk(o, "IEND", new byte[0]);
+        return o.toByteArray();
+    }
+
+    static int paeth(int a, int b, int c) {
+        int p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+    }
+
+    @Test public void videoInAPicturesPixels_isDecoded_withItsHeader_orWithout() throws Exception {
+        ByteArrayOutputStream ts = new ByteArrayOutputStream();
+        for (int k = 0; k < 20; k++) { byte[] pc = piece(true, false, 0, 42); ts.write(pc, 0, pc.length); }
+        byte[] video = ts.toByteArray();
+        ByteArrayOutputStream withHeader = new ByteArrayOutputStream();
+        withHeader.write(new byte[]{'K', 'W', 'P', '1'}, 0, 4);
+        withHeader.write(java.nio.ByteBuffer.allocate(4).putInt(video.length).array(), 0, 4);
+        withHeader.write(video, 0, video.length);
+        byte[] png = pixelPng(withHeader.toByteArray(), 61);
+        StringBuilder how = new StringBuilder();
+        assertArrayEquals(video, PngVideo.decode(png, how));
+        assertTrue(how.toString(), how.toString().startsWith("video in the image's pixels, behind a \"KWP1\" header ("));
+        // In the raw file the video doesn't line up (it's compressed): only decoding finds it.
+        assertTrue(TsCheck.inspect(png, 0, png.length).coverage() < 0.5);
+        // Without a header: the packets from where they start.
+        assertArrayEquals(video, PngVideo.decode(pixelPng(video, 47), new StringBuilder()));
+        // Not video, or not a PNG at all: nothing.
+        assertNull(PngVideo.decode(pixelPng(new byte[5000], 40), new StringBuilder()));
+        assertNull(PngVideo.decode(video, new StringBuilder()));
+        byte[] cut = java.util.Arrays.copyOf(png, png.length / 2);
+        assertNull("a picture cut short", PngVideo.decode(cut, new StringBuilder()));
+    }
 }

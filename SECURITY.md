@@ -55,6 +55,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.20
+
+- **PngVideo** decodes PNG pieces in memory (zlib via `java.util.zip.Inflater`, row filters undone) to get the video
+  hidden in their pixels. 8-bit, non-interlaced images only; a picture whose decoded size would pass 64 MB is not
+  decoded (no decompression bomb). Nothing is written to disk.
+- Through-the-phone refusal-only records from before 4.20 are dropped once (`tv.hist.v420`).
+
 ### Changed in 4.19
 
 - **Relay samples** (`Samples`): when the phone relays a stream whose video pieces don't read as video, it writes

@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.19.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.20.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -131,6 +131,11 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   where it can be (images woven in between its parts taken out, anything else that isn't TS left out; whichever
   lines up more of it), and sent with its exact size. The first piece's check, and where its packets are and what
   lies between them, go to the log; if the TV refuses the stream anyway, so does everything it asked the phone for.
+- **Video that is a picture's pixels:** some servers send each piece as a real PNG picture (colour noise) whose
+  decoded pixels are the video, behind a small header (a 4-letter tag and the length). The phone decodes the picture
+  (inflate, then undo each row's filter) and hands the TV the plain video; the server tester recognises such pieces
+  too ("TS in the pixels of a PNG picture"). Refusals recorded through the phone before this was possible are
+  dropped once.
 - **A sample for working out a new disguise:** when a relayed server's pieces still don't read as video, the
   phone keeps one sample in Downloads/TV Play: the piece as the server sent it, and a text file with what was found
   in it and the player page that unwraps it (its HTML and scripts). Once per app start, at most three in all.
@@ -200,7 +205,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-162 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+165 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

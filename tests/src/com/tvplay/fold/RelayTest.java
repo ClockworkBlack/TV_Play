@@ -78,6 +78,26 @@ public class RelayTest {
         return o.toByteArray();
     }
 
+    static byte[] pixelVideo() {
+        java.io.ByteArrayOutputStream ts = new java.io.ByteArrayOutputStream();
+        for (int k = 0; k < 10; k++) { byte[] pc = TsCheckTest.piece(true, false, 0, 42); ts.write(pc, 0, pc.length); }
+        return ts.toByteArray();
+    }
+
+    /** A picture whose pixels are a "KWP1" header and the video, as the server that hides its video deepest sends. */
+    static byte[] pixelPiece() {
+        try {
+            byte[] v = pixelVideo();
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            o.write(new byte[]{'K', 'W', 'P', '1'}, 0, 4);
+            o.write(java.nio.ByteBuffer.allocate(4).putInt(v.length).array(), 0, 4);
+            o.write(v, 0, v.length);
+            return TsCheckTest.pixelPng(o.toByteArray(), 53);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     /** A PNG, then packets of video with a byte slipped in after every few (no tables), like the server that hides its video deepest. */
     static byte[] oddPiece() {
         java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
@@ -111,7 +131,7 @@ public class RelayTest {
         cdn.createContext("/", ex -> {
             String p = ex.getRequestURI().getPath();
             // Like the servers that refuse the TV: only the website's own player (its Referer) gets the stream.
-            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !p.startsWith("/real/") && !p.startsWith("/odd/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
+            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !p.startsWith("/real/") && !p.startsWith("/odd/") && !p.startsWith("/pix/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
                 refusedNoReferer.incrementAndGet();
                 ex.sendResponseHeaders(403, -1);
                 ex.close();
@@ -126,6 +146,8 @@ public class RelayTest {
             else if (p.endsWith("/big7.png")) { body = pngThenTs(200000, 40); type = "image/png"; }
             else if (p.equals("/real/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nr7.png\n#EXTINF:4,\nr8.png\n".getBytes(StandardCharsets.UTF_8);
             else if (p.startsWith("/real/r")) { body = realPiece(); type = "image/png"; }
+            else if (p.equals("/pix/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\npx7\n".getBytes(StandardCharsets.UTF_8);
+            else if (p.startsWith("/pix/px")) { body = pixelPiece(); type = "image/png"; }
             else if (p.equals("/odd/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nq7.png\n".getBytes(StandardCharsets.UTF_8);
             else if (p.startsWith("/odd/q")) { body = oddPiece(); type = "image/png"; }
             else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
@@ -499,5 +521,34 @@ public class RelayTest {
         assertFalse(t, t.contains("secret"));
         assertTrue(t, t.contains("===== script: https://player.example/js/hls.min.js =====\nfunction unwrap(b){}"));
         assertTrue(t, t.contains("piece: https://cdn.example/q7.png (1234 bytes"));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void videoInAPicturesPixels_theTvGetsThePlainVideo() throws Exception {
+        Samples.reset();
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null), base + "/pix/index.m3u8", CastMedia.HLS, "CH 1");
+        String via = tv.next("LOAD").getJSONObject("media").getString("contentId");
+        assertTrue(via, TvRelay.isRelay(via));
+        String media = new String((byte[]) get(via, "GET")[1], StandardCharsets.UTF_8);
+        Object[] r = get(media.split("\n")[4], "GET");
+        assertArrayEquals(pixelVideo(), (byte[]) r[1]);
+        assertEquals("video/mp2t", ((Map<String, String>) r[2]).get("content-type"));
+        String log = TvLog.text();
+        assertTrue(log, log.contains("relay: the video pieces are pictures whose pixels are the video (video in the image's pixels, behind a \"KWP1\" header"));
+        assertTrue(log, log.contains("· PAT first · PMT ok · streams H.264@257 AAC@258"));
+        assertFalse("it plays: no sample needed", log.contains("sample"));
+        Chromecast.stop();
+    }
+
+    @Test public void phoneRefusalsFromBefore420_areDroppedOnce_playsKept() {
+        Prefs.sp(app).edit().putBoolean(TvHistory.PREF + ".v412", true).remove(TvHistory.PREF + ".v420")
+                .putString(TvHistory.PREF, "{\"phone:pix.example\":[0,6,1],\"phone:ok.example\":[2,1,1],\"pix.example\":[0,1,1]}").commit();
+        assertArrayEquals(new int[]{0, 0, 0}, TvHistory.ofPhone(app, "https://pix.example/a.m3u8"));
+        assertArrayEquals(new int[]{2, 1, 0}, TvHistory.ofPhone(app, "https://ok.example/a.m3u8"));
+        assertArrayEquals("the TV's own record stays", new int[]{0, 1, 0}, TvHistory.of(app, "https://pix.example/a.m3u8"));
+        TvHistory.failed(app, "https://pix.example/b.m3u8", "LOAD_FAILED");
+        assertArrayEquals("only once", new int[]{0, 2, 0}, TvHistory.of(app, "https://pix.example/b.m3u8"));
     }
 }

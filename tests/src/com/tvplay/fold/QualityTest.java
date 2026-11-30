@@ -217,6 +217,35 @@ public class QualityTest {
                 Servers.title(res, java.util.Collections.singletonList("Server 3")));
     }
 
+    /** A piece cut short after 3 s of download at [mbps] (its full size not given), after [ttfb] ms. */
+    static StreamProbe.Sample cut(double mbps, long ttfb, double seconds) {
+        StreamProbe.Sample s = new StreamProbe.Sample();
+        s.ok = true; s.mbps = mbps; s.ms = 3000; s.ttfbMs = ttfb; s.segSeconds = seconds;
+        s.bytes = (long) (mbps * 1e6 / 8 * 3); s.length = -1; s.complete = false;
+        return s;
+    }
+
+    @Test public void keepingUp_isJudgedByTimeNotByAveragedSpeeds() {
+        // Like a slow server's second look: one fast piece lifts the averaged speed above the bitrate, but getting the
+        // pieces (first byte waits included) takes far longer than playing them.
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true; r.tvOk = true; r.needMbps = 5.5;
+        for (double m : new double[]{1.7, 4, 5, 10, 13.8}) r.samples.add(cut(m, 1500, 6));
+        r.stats();
+        assertTrue("averaged speed looks fine", r.mbps > r.needMbps);
+        assertTrue(r.keepUpRatio() > 1.5);
+        assertTrue(r.cantKeepUp());
+        assertTrue(r.steadiness(), r.steadiness().startsWith("✗ too slow to keep up (getting its pieces takes"));
+        // One slow answer among quick ones is a hiccup, not a slow server.
+        StreamProbe.Result hiccup = new StreamProbe.Result();
+        hiccup.ok = true; hiccup.tvOk = true; hiccup.needMbps = 6.9;
+        hiccup.samples.add(cut(11.8, 6300, 4));
+        hiccup.samples.add(cut(30, 300, 4));
+        hiccup.samples.add(cut(40, 200, 4));
+        hiccup.stats();
+        assertFalse(hiccup.cantKeepUp());
+    }
+
     @Test public void steadiness_weighsALittleMoreThanPictureQuality() {
         // Both steady and on the TV: 540p that arrives very evenly vs 720p that arrives in fits and starts.
         StreamProbe.Result even540 = made(true, true, 540, 1.8, 6);

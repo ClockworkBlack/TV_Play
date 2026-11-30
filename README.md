@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.13.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.13.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.14.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.14.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -95,8 +95,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`,
   or dressed up as a script or picture under a video-like path, like `/live/<game>/1234.js`). A check the server
   refuses because no page was named (no Referer) is asked once more as from the player's frame.
-- **Too slow is too slow:** a server that delivers its video slower than it plays (on average) would keep stopping
-  to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
+- **Too slow is too slow:** a server whose pieces take longer to get than to play (waiting for the first byte
+  included, and still so without its single slowest piece) would keep stopping to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
   playlist that stopped moving (the newest check decides; standing still for less than a piece and a half doesn't
   count yet) ranks low as well, and a playlist whose claimed bitrate is
   far off what its pieces carry is judged by its pieces.
@@ -180,7 +180,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-144 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+145 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

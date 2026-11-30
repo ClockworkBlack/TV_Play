@@ -156,15 +156,53 @@ final class StreamProbe {
         /** The worst piece's download time / play time (below 1 keeps up). 0 if unknown. */
         double worstRealtime() {
             double w = 0;
-            for (Sample s : samples) if (s.ok) w = Math.max(w, s.realtime());
+            for (Sample s : samples) if (s.ok) w = Math.max(w, realtime(s));
             return w;
+        }
+
+        /**
+         * How long getting piece [s] really takes, ms: waiting for its first byte, then all of it. A piece cut short
+         * counts at its full size (from the server, else from the stream's bitrate).
+         */
+        double pieceMs(Sample s) {
+            double ms = s.ms;
+            if (!s.complete) {
+                if (s.length > 0 && s.bytes > 0) ms = s.ms * (double) s.length / s.bytes;
+                else if (needMbps > 0 && s.mbps > 0 && s.segSeconds > 0) ms = Math.max(ms, s.segSeconds * needMbps / s.mbps * 1000);
+            }
+            return ms + s.ttfbMs;
+        }
+
+        /** Piece [s]'s fetch time / play time (below 1 keeps up). 0 if unknown. */
+        double realtime(Sample s) { return s.segSeconds > 0 ? pieceMs(s) / 1000.0 / s.segSeconds : 0; }
+
+        /**
+         * All measured pieces' fetch time / their play time together (above 1: the TV, fetching one piece after another,
+         * falls behind). Speeds averaged piece by piece would let one fast piece hide slow ones. 0 if unknown.
+         */
+        double keepUpRatio() { return keepUpRatio(false); }
+
+        /** The same, leaving out the single slowest piece when [dropWorst] and at least three were measured. */
+        double keepUpRatio(boolean dropWorst) {
+            double fetch = 0, play = 0, worst = -1, worstPlay = 0;
+            int n = 0;
+            for (Sample s : samples) {
+                if (!s.ok || s.segSeconds <= 0 || s.bytes <= 0) continue;
+                double f = pieceMs(s);
+                fetch += f;
+                play += s.segSeconds * 1000;
+                if (f / s.segSeconds > worst) { worst = f / s.segSeconds; worstPlay = s.segSeconds; }
+                n++;
+            }
+            if (dropWorst && n >= 3) { fetch -= worst * worstPlay; play -= worstPlay * 1000; }
+            return play > 0 ? fetch / play : 0;
         }
 
         /** The pieces' download time / play time on average (above 1: it can't keep up). 0 if unknown. */
         double averageRealtime() {
             double sum = 0;
             int n = 0;
-            for (Sample s : samples) if (s.ok && s.realtime() > 0) { sum += s.realtime(); n++; }
+            for (Sample s : samples) if (s.ok && realtime(s) > 0) { sum += realtime(s); n++; }
             return n == 0 ? 0 : sum / n;
         }
 
@@ -182,6 +220,10 @@ final class StreamProbe {
          */
         boolean cantKeepUp() {
             if (!ok) return false;
+            // Slower than it plays overall, and still so without its single worst piece (one slow answer is a hiccup
+            // a player's buffer rides out; a server that's slow throughout isn't).
+            double k = keepUpRatio();
+            if (k > 0) return k > 1 && keepUpRatio(true) > 1;
             if (needMbps > 0 && mbps > 0) return mbps < needMbps;
             return averageRealtime() > 1;
         }
@@ -336,6 +378,7 @@ final class StreamProbe {
 
         String steadiness() {
             if (cantKeepUp()) {
+                if (keepUpRatio() > 0) return String.format(Locale.US, "✗ too slow to keep up (getting its pieces takes %.0f%% of their play time)", keepUpRatio() * 100);
                 if (needMbps > 0) return String.format(Locale.US, "✗ too slow to keep up (it arrives at %.1f Mbps on average; it needs %.1f)", mbps, needMbps);
                 return String.format(Locale.US, "✗ too slow to keep up (a piece takes %.0f%% of its play time to arrive, on average)", averageRealtime() * 100);
             }
@@ -418,6 +461,7 @@ final class StreamProbe {
                 b.append(", slowest ").append(times(minHeadroom()));
             }
             if (worstRealtime() > 0) b.append(String.format(Locale.US, " · worst piece %.0f%% of play time", worstRealtime() * 100));
+            if (keepUpRatio() > 0) b.append(String.format(Locale.US, " · fetching takes %.0f%% of play time", keepUpRatio() * 100));
             if (cantKeepUp()) b.append(" · ✗ can't keep up");
             b.append(steady() ? " · steady" : " · not steady");
             if (viaPhone()) {

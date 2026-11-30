@@ -121,6 +121,7 @@ public class QualityTest {
     }
 
     @After public void tearDown() {
+        Servers.RELOAD_SETTLE_MS = 7000;
         ServerJobs.reset();
         Chromecast.stop();
         Chromecast.testSockets = null;
@@ -444,6 +445,56 @@ public class QualityTest {
         assertNull(c.shouldInterceptRequest(f.web, req(base + "/frame", "text/html,application/xhtml+xml")));
         assertNull(c.shouldInterceptRequest(f.web, req(base + "/pic", "image/avif,image/webp")));
         rc.pause().stop().destroy();
+    }
+
+    @Test public void tester_aStuckPage_isLoadedAfreshOnce_andTheServerTriedAgain() throws Exception {
+        Servers.RELOAD_SETTLE_MS = 500;
+        Servers.forgetSeen();
+        final boolean[] reloaded = {false};
+        final String[] last = {null};
+        final long[] at = {0};
+        final List<String> clicks = new ArrayList<>();
+        // A page whose buttons do nothing until it's loaded afresh; then Server 2 plays.
+        Servers.Page page = new Servers.Page() {
+            @Override public void eval(String js, android.webkit.ValueCallback<String> cb) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("var l=\"(Server \\d)\"").matcher(js);
+                if (m.find()) {
+                    clicks.add(m.group(1) + (js.contains("pointerdown") ? " (finger)" : ""));
+                    if (reloaded[0] && m.group(1).equals("Server 2")) { last[0] = base + "/a/media.m3u8"; at[0] = android.os.SystemClock.uptimeMillis(); }
+                }
+                if (cb != null) cb.onReceiveValue("\"ok\"");
+            }
+            @Override public void open(String url) {}
+            @Override public String lastStream() { return last[0]; }
+            @Override public long lastStreamAt() { return at[0]; }
+            @Override public Map<String, String> lastStreamHeaders() { return null; }
+            @Override public String pageUrl() { return "https://streams.example/game"; }
+            @Override public android.content.Context context() { return app; }
+            @Override public void startVideo() {}
+            @Override public void reload() { reloaded[0] = true; }
+            @Override public String where() { return "out of sight"; }
+        };
+        final Map<String, StreamProbe.Result>[] done = new Map[1];
+        Servers.test(page, FinderTest.srv("Server 1", "Server 2"), new Servers.Progress() {
+            @Override public void step(String label, int index, int count) {}
+            @Override public void done(Map<String, StreamProbe.Result> results, List<String> ranked) { done[0] = results; }
+        });
+        for (int k = 0; k < 3000 && done[0] == null; k++) { ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS); Thread.sleep(2); }
+        assertNotNull("the test finished", done[0]);
+        assertTrue(reloaded[0]);
+        String log = TvLog.text();
+        assertTrue(log, log.contains("Server 1: nothing came of the clicks (the page seems stuck, out of sight); loading it afresh"));
+        assertTrue("the second try presses like a finger", clicks.contains("Server 1 (finger)"));
+        assertEquals("loaded afresh once only", 1, log.split("loading it afresh", -1).length - 1);
+        assertTrue(done[0].get("Server 1").error, done[0].get("Server 1").error.startsWith("no video started"));
+        assertTrue("after loading afresh, the next server plays", done[0].get("Server 2").ok);
+    }
+
+    @Test public void clicks_pickTheButtonOnShow() {
+        String js = Servers.clickJs("Server 2", true);
+        assertTrue(js.contains("getBoundingClientRect") && js.contains("pointerdown") && js.contains("touchstart"));
+        assertFalse(Servers.clickJs("Server 2").contains("pointerdown"));
+        assertTrue(Servers.stateJs("Server 2").contains("on show"));
     }
 
     @Test public void hiddenPage_findsAPlaylistDressedAsAScript_andSilencesPiecesDressedSo() {

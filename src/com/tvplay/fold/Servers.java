@@ -41,6 +41,10 @@ final class Servers {
         android.content.Context context();
         /** Tries to start the page's video (its video element, or a tap on the player). */
         void startVideo();
+        /** Loads the page afresh (it stopped reacting to its server buttons). */
+        default void reload() {}
+        /** Where the page is shown, for the log ("on a screen", "off screen"). */
+        default String where() { return ""; }
     }
 
     static final class Server {
@@ -81,19 +85,39 @@ final class Servers {
 
     /** For the log when a page doesn't react: is it visible, loaded, how many frames, does the button exist. */
     static String stateJs(String label) {
-        return "(function(){var n=0,b=0,l=" + JSONObject.quote(label) + ";try{n=document.querySelectorAll('iframe').length;"
+        return "(function(){var n=0,b=0,v=0,l=" + JSONObject.quote(label) + ";try{n=document.querySelectorAll('iframe').length;"
                 + "var all=document.querySelectorAll('button,a,li,span,div,[role=button],[data-tvp-srv]');for(var i=0;i<all.length;i++){"
-                + "var t=(all[i].innerText||all[i].textContent||'').trim().replace(/\\s+/g,' ');if(t===l||all[i].getAttribute('data-tvp-srv')===l)b++;}}catch(e){}"
-                + "return 'page '+document.readyState+', '+(window.innerWidth||0)+'x'+(window.innerHeight||0)+', '+n+' frames, button found '+b+'x';})()";
+                + "var t=(all[i].innerText||all[i].textContent||'').trim().replace(/\\s+/g,' ');if(t===l||all[i].getAttribute('data-tvp-srv')===l){b++;"
+                + "var r=all[i].getBoundingClientRect();if(r.width>=8&&r.height>=8)v++;}}}catch(e){}"
+                + "return 'page '+document.readyState+', '+(window.innerWidth||0)+'x'+(window.innerHeight||0)+', '+n+' frames, button found '+b+'x ('+v+' on show)';})()";
     }
 
-    static String clickJs(String label) {
-        return AWAKE_JS + "(function(){var l=" + JSONObject.quote(label) + ",e=null,es=document.querySelectorAll('[data-tvp-srv]');"
-                + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l){e=es[i];break;}"
-                + "if(!e){var all=document.querySelectorAll('button,a,li,span,div,[role=button]');"
+    static String clickJs(String label) { return clickJs(label, false); }
+
+    /**
+     * Clicks the server labelled [label]: of the marked elements and those with that text, one that's on show (a page
+     * may keep a hidden copy of its server bar for another screen size). [finger]: the whole press a finger makes
+     * (pointer, mouse and touch events, then the click), for pages that listen to those rather than to clicks.
+     */
+    static String clickJs(String label, boolean finger) {
+        return AWAKE_JS + "(function(){var l=" + JSONObject.quote(label) + ",c=[],e=null;"
+                + "var vis=function(x){var r=x.getBoundingClientRect();return r.width>=8&&r.height>=8&&getComputedStyle(x).visibility!='hidden';};"
+                + "var es=document.querySelectorAll('[data-tvp-srv]');"
+                + "for(var i=0;i<es.length;i++)if(es[i].getAttribute('data-tvp-srv')===l)c.push(es[i]);"
+                + "var all=document.querySelectorAll('button,a,li,span,div,[role=button]');"
                 + "for(var j=0;j<all.length;j++){var x=all[j];if(x.children.length>2)continue;"
-                + "if((x.innerText||x.textContent||'').trim().replace(/\\s+/g,' ')===l){e=x;break;}}}"
-                + "if(!e)return 'gone';e.scrollIntoView({block:'center'});e.click();return 'ok';})()";
+                + "if((x.innerText||x.textContent||'').trim().replace(/\\s+/g,' ')===l)c.push(x);}"
+                + "for(var k=0;k<c.length&&!e;k++)if(vis(c[k]))e=c[k];"
+                + "if(!e&&c.length)e=c[0];"
+                + "if(!e)return 'gone';e.scrollIntoView({block:'center'});"
+                + (finger ? "var r=e.getBoundingClientRect(),o={bubbles:true,cancelable:true,view:window,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0};"
+                        + "var fire=function(t,k){try{e.dispatchEvent(new k(t,o));}catch(x){}};"
+                        + "fire('pointerdown',window.PointerEvent||MouseEvent);fire('mousedown',MouseEvent);"
+                        + "try{if(window.Touch&&window.TouchEvent){var tc=new Touch({identifier:1,target:e,clientX:o.clientX,clientY:o.clientY});"
+                        + "e.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[tc],targetTouches:[tc],changedTouches:[tc]}));"
+                        + "e.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],targetTouches:[],changedTouches:[tc]}));}}catch(x){}"
+                        + "fire('pointerup',window.PointerEvent||MouseEvent);fire('mouseup',MouseEvent);" : "")
+                + "e.click();return c.length>1?'ok ('+c.length+' matches)':'ok';})()";
     }
 
     static List<Server> parse(String r) {
@@ -130,14 +154,17 @@ final class Servers {
     /** When a server was last switched to (uptime ms): each server gets its own content-check budget. */
     static volatile long switchedAt;
 
-    static void select(final Page page, final Server s) {
+    static void select(final Page page, final Server s) { select(page, s, false); }
+
+    /** [finger]: click with the whole press a finger makes (a second try, when the page didn't react). */
+    static void select(final Page page, final Server s, boolean finger) {
         switchedAt = SystemClock.uptimeMillis();
         if (s.href != null && !BrowserActivity.samePage(s.href, page.pageUrl() == null ? "" : page.pageUrl())) {
             TvLog.i("servers", "open " + s.label + " (link) " + TvLog.url(s.href));
             page.open(s.href);
             return;
         }
-        page.eval(clickJs(s.label), new ValueCallback<String>() {
+        page.eval(clickJs(s.label, finger), new ValueCallback<String>() {
             @Override public void onReceiveValue(String r) {
                 TvLog.i("servers", "click " + s.label + " → " + r);
             }
@@ -149,6 +176,14 @@ final class Servers {
     /** How long to wait for a server's video, and how long after switching before a video counts as its own. */
     static final long WAIT_MS = 10000, SETTLE_MS = 800, POLL_MS = 250;
     static final long[] PLAY_AT = {1500, 4000, 7000};
+    /** After loading a stuck page afresh: time for it to load (and play its own default video) before trying again. */
+    static volatile long RELOAD_SETTLE_MS = 7000;
+
+    private static String where(Page page) {
+        String w = page.where();
+        return w == null || w.isEmpty() ? "" : ", " + w;
+    }
+
     /** How long the server already in use gets to load something new before its current video is used. */
     static final long INITIAL_WAIT_MS = 2500;
 
@@ -191,6 +226,13 @@ final class Servers {
         }
     }
 
+    /** Tests only: forgets what pages loaded. */
+    static void forgetSeen() {
+        synchronized (seen) { seen.clear(); }
+        lastRequestAt = 0;
+        lastFrameAt = 0;
+    }
+
     /** What pages loaded since [since] (uptime ms), for the log. */
     static String seenSince(long since) {
         StringBuilder b = new StringBuilder();
@@ -228,6 +270,8 @@ final class Servers {
         /** When each server's first measurement finished (for spacing the second look). */
         final Map<String, Long> measuredAt = new java.util.HashMap<>();
         boolean secondLookDone;
+        /** Times the page was loaded afresh because it stopped reacting (at most once a test). */
+        int reloads;
         void stop() { stopped = true; }
     }
 
@@ -265,10 +309,10 @@ final class Servers {
                 if (lastRequestAt > switchedAt || s.label.equals(t.initialOf) && t.initialStream != null) return;
                 page.eval(stateJs(s.label), new ValueCallback<String>() {
                     @Override public void onReceiveValue(String st) {
-                        TvLog.i("tester", s.label + ": the page didn't react (" + (st == null ? "?" : st.replace("\"", "")) + "); clicking once more");
+                        TvLog.i("tester", s.label + ": the page didn't react (" + (st == null ? "?" : st.replace("\"", "")) + where(page) + "); clicking once more, like a finger");
                     }
                 });
-                select(page, s);
+                select(page, s, true);
             }
         }, RECLICK_AT_MS);
         h.post(new Runnable() {
@@ -290,6 +334,22 @@ final class Servers {
                     return;
                 }
                 if (url != null) t.previousStream = url;
+                // Nothing at all came of the clicks (no frame, nothing video-like): the page itself is stuck, and
+                // every later server would fail the same way. Load it afresh once and try this server again.
+                if (url == null && t.reloads == 0 && !own && lastFrameAt <= switchedAt && seenSince(switchedAt).startsWith("nothing")) {
+                    t.reloads++;
+                    TvLog.w("tester", s.label + ": nothing came of the clicks (the page seems stuck" + where(page) + "); loading it afresh and trying again");
+                    page.reload();
+                    h.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            if (t.stopped) return;
+                            // What the page plays by itself after loading isn't this server's video.
+                            t.previousStream = page.lastStream();
+                            next(page, servers, i, t, h, p);
+                        }
+                    }, RELOAD_SETTLE_MS);
+                    return;
+                }
                 if (url == null) {
                     StreamProbe.Result r = new StreamProbe.Result();
                     r.error = "no video started in " + (now - switchedAt) / 1000 + " s";

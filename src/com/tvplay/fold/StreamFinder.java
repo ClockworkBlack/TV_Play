@@ -461,6 +461,16 @@ final class StreamFinder implements Servers.Page {
 
     @Override public void eval(String js, ValueCallback<String> cb) { if (web != null) { sizeOffscreen(); web.evaluateJavascript(js, cb); } }
     @Override public void open(String url) { if (web != null) { allowedNav.add(url); web.loadUrl(url); } }
+    @Override public void reload() {
+        if (web == null) return;
+        TvLog.i("finder", "loading the page afresh: " + TvLog.url(target));
+        sizeOffscreen();
+        web.reload();
+    }
+    @Override public String where() {
+        if (web == null) return "";
+        return box.isAttachedToWindow() ? "shown in TV Play's screen" : "out of sight, " + web.getWidth() + "x" + web.getHeight() + " px";
+    }
     @Override public String lastStream() { return lastStream; }
     @Override public long lastStreamAt() { return lastStreamAt; }
     @Override public java.util.Map<String, String> lastStreamHeaders() { return lastStreamHeaders; }

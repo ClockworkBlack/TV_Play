@@ -55,6 +55,12 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.8
+
+- On the hidden page only, a server click that got no reaction is repeated as a full press (pointer, mouse and touch
+  events made by the page's own script, never real input to the phone), and a page that stopped reacting is
+  reloaded once per test. Nothing new is fetched beyond the page itself.
+
 ### Changed in 4.7
 
 - On the hidden page, a request named like a script or picture is checked by its first bytes too when its path looks

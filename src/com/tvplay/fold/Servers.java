@@ -446,7 +446,7 @@ final class Servers {
         });
         StringBuilder rk = new StringBuilder();
         for (String l : ranked) rk.append(rk.length() == 0 ? "" : ", ").append(l).append(" (").append(Math.round(res.get(l).score())).append(")");
-        TvLog.i("tester", "ranking (plays on the TV → keeps up → steady → quality → steadiness → quick start): " + rk);
+        TvLog.i("tester", "ranking (plays on the TV → keeps up → steady → steadiness ≥ quality → quick start): " + rk);
         p.done(res, ranked);
     }
 

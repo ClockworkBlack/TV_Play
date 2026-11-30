@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.12.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.12.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.13.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.13.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -86,7 +86,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   (no page Referer; the CORS permission its player needs; an encryption key it can reach), the picture (resolution,
   frame rate, codecs, bitrate, quality levels) and the piece format, and steadiness: several recent pieces timed
   (slowest / average / fastest speed, how much faster than real time), the live playlist checked to keep moving, and a
-  second look later. Ranked: plays on the TV → keeps up → steady → picture quality → steadiness → quick start, plus
+  second look later. Ranked: plays on the TV → keeps up → steady → steadiness (weighed a little above picture quality) → picture
+  quality → quick start, plus
   what your TV actually did with that stream server before. Every figure goes to the log. **Use** only saves the server for the
   channel; nothing starts playing. **⚡ Test channels' servers…** tests several channels (or all) one after another,
   then **Use best for all**.
@@ -179,7 +180,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-143 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+144 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

@@ -270,7 +270,7 @@ final class StreamProbe {
 
         /**
          * Higher is better. Plays on the TV comes first (by itself, then through the phone), then keeping up with the
-         * video, a steady stream, picture quality, steadiness, then a quick start. What this TV did with the stream's
+         * video, a steady stream, steadiness (weighed a little above picture quality), quality, then a quick start. What this TV did with the stream's
          * server before counts too; for one going through the phone, what it did with it through the phone.
          */
         double score() {
@@ -284,7 +284,7 @@ final class StreamProbe {
             if (stalled()) s -= 700;                            // the TV plays the pieces listed, then stops
             if (steady()) s += 300;
             s += qualityPoints();
-            s += consistency();
+            s += consistency() * STEADINESS_WEIGHT;          // steadiness counts a little more than picture quality
             s -= Math.min(startMs, 10000) / 1000.0 * 5;
             if (viaPhone()) {
                 // The TV's own tries failed for the very reason the phone fixes: only its tries through the phone count.
@@ -295,6 +295,9 @@ final class StreamProbe {
             }
             return Math.max(0, s); // anything that played at all stays above what didn't (-1)
         }
+
+        /** Steadiness (0-100) weighs this much against picture quality (0-110): a picture that never stops beats a sharper one. */
+        static final double STEADINESS_WEIGHT = 1.25;
 
         /** What earlier tries add: up to +180 for plays; down to -900 for refusals (-500 if the phone can relay it). */
         private static double history(int played, int failed, boolean relayable) {

@@ -217,6 +217,21 @@ public class QualityTest {
                 Servers.title(res, java.util.Collections.singletonList("Server 3")));
     }
 
+    @Test public void steadiness_weighsALittleMoreThanPictureQuality() {
+        // Both steady and on the TV: 540p that arrives very evenly vs 720p that arrives in fits and starts.
+        StreamProbe.Result even540 = made(true, true, 540, 1.8, 6);
+        StreamProbe.Result jumpy720 = made(true, true, 720, 7.0, 1.6);
+        for (int i = 0; i < 3; i++) jumpy720.samples.get(i).mbps = 7.0 * (i == 0 ? 1.6 : i == 1 ? 3.5 : 6);
+        jumpy720.stats();
+        assertTrue(even540.steady() && jumpy720.steady());
+        assertTrue(jumpy720.qualityPoints() > even540.qualityPoints());
+        assertTrue(even540.consistency() > jumpy720.consistency());
+        assertTrue("the steadier one wins by a little", even540.score() > jumpy720.score());
+        // But a sharper picture still wins when both are about as steady.
+        StreamProbe.Result even720 = made(true, true, 720, 3, 6);
+        assertTrue(even720.score() > even540.score());
+    }
+
     @Test public void tooSlowToKeepUp_ranksBelowAServerThroughThePhoneThatKeepsUp() {
         // The TV gets it by itself, but it arrives at a twentieth of its bitrate: it would keep stopping.
         StreamProbe.Result slow = made(true, true, 1080, 8.6, 0.05);
@@ -647,7 +662,7 @@ public class QualityTest {
         BrowserActivity r = rc.get();
         ServerJobs jobs = ServerJobs.get(app);
         jobs.batch.add(result("https://one.example/live", "CH 1", made(false, false, 720, 3, 3), made(true, true, 540, 2, 3)));
-        jobs.batch.add(result("https://two.example/live", "CH 2", made(true, true, 1080, 5, 2), made(true, true, 720, 3, 3)));
+        jobs.batch.add(result("https://two.example/live", "CH 2", made(true, true, 1080, 5, 3), made(true, true, 720, 3, 3)));
         jobs.batchSize = 2;
         jobs.unseen = true;
         assertTrue(jobs.status(), jobs.status().contains("2 channels tested: 2 with a server for the TV"));

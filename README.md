@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.14.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.14.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.15.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.15.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -86,15 +86,26 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   (no page Referer; the CORS permission its player needs; an encryption key it can reach), the picture (resolution,
   frame rate, codecs, bitrate, quality levels) and the piece format, and steadiness: several recent pieces timed
   (slowest / average / fastest speed, how much faster than real time), the live playlist checked to keep moving, and a
-  second look later. Ranked: plays on the TV → keeps up → steady → steadiness (weighed a little above picture quality) → picture
+  second look later. Ranked: plays on the TV → keeps up → steadiness (weighed a little above picture quality) → picture
   quality → quick start, plus
-  what your TV actually did with that stream server before. Every figure goes to the log. **Use** only saves the server for the
+  what your TV actually did with that stream server before. Every server's score is shown in the results, and every
+  figure goes to the log. **Use** only saves the server for the
   channel; nothing starts playing. **⚡ Test channels' servers…** tests several channels (or all) one after another,
   then **Use best for all**.
 - **Silent while testing:** the hidden page never loads audio or video: pieces are refused by their address and, when
   the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`,
   or dressed up as a script or picture under a video-like path, like `/live/<game>/1234.js`). A check the server
   refuses because no page was named (no Referer) is asked once more as from the player's frame.
+- **The same answer when you test again:** a test times only a handful of pieces per server, so one hiccup could
+  swing a server by hundreds of points and change the pick from one test to the next. So: (1) each server is judged
+  with its tests of the last 30 minutes too (the newest counts most), so testing again adds to what's known;
+  (2) nothing is all-or-nothing on one piece: the "steady" bonus shrinks with the share of troubled pieces (failed,
+  slower than 1.5× what the stream needs, or longer to get than to play) instead of vanishing at the first;
+  (3) picture quality from a bitrate is one smooth scale, so 1.4 and 1.6 Mbps are the same picture; (4) servers
+  within 30 points of each other are a tie, and the one picked before stays; (5) a server that couldn't keep up has
+  to keep up twice in a row; (6) a server whose answer to the TV's player (CORS) changes between tests is marked
+  "may not always play". And a playlist of the server before (its master, a quality level) still reloading after a
+  switch is never taken for the next server's video.
 - **Too slow is too slow:** a server whose pieces take longer to get than to play (waiting for the first byte
   included, and still so without its single slowest piece) would keep stopping to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
   playlist that stopped moving (the newest check decides; standing still for less than a piece and a half doesn't
@@ -180,7 +191,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-145 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+152 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

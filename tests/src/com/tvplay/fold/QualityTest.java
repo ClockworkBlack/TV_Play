@@ -753,4 +753,242 @@ public class QualityTest {
         assertFalse(jobs.running);
         rc.pause().stop().destroy();
     }
+    // ------------------------------------------------------------------ the same answer when tested again
+
+    /** A test of a server that plays on the TV: its pieces' speeds (0 = a piece that failed) and waits for the first byte. */
+    static StreamProbe.Result look(int height, double need, double seg, double[] mbps, long[] ttfb) {
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true; r.tvOk = true; r.corsChecked = true; r.corsOk = true; r.cors = "*";
+        r.height = height; r.needMbps = need; r.live = true; r.targetDuration = seg;
+        for (int i = 0; i < mbps.length; i++) {
+            StreamProbe.Sample s = new StreamProbe.Sample();
+            s.ok = mbps[i] > 0;
+            if (s.ok) {
+                s.mbps = mbps[i];
+                s.segSeconds = seg;
+                s.bytes = (long) (need * seg / 8 * 1e6);
+                s.ms = (long) (s.bytes * 8 / 1e6 / mbps[i] * 1000);
+                s.ttfbMs = ttfb == null ? 100 : ttfb[i];
+                s.complete = true;
+            }
+            r.samples.add(s);
+        }
+        r.stats();
+        r.startMs = 800;
+        return r;
+    }
+
+    /** [now] judged together with the tests before it ([before]: newest first). */
+    static StreamProbe.Result after(StreamProbe.Result now, StreamProbe.Result... before) {
+        for (StreamProbe.Result b : before) now.earlier.add(b.snapshot());
+        return now;
+    }
+
+    @Test public void testedAgain_theScoresAndThePickHold_likeThreeTestsInARow() {
+        // Three tests of one page within minutes. A sharp server (7 Mbps): fine, then one piece fails, then one
+        // piece waits 2.7 s for its first byte. A plain one (1.5 Mbps): fine all along.
+        double[][] sharpMbps = {{38, 45, 50, 23, 55}, {13, 22, 28, 46, 0}, {13, 32, 52, 29, 18}};
+        long[][] sharpWait = {null, null, {100, 100, 100, 2694, 100}};
+        double[][] plainMbps = {{42, 55, 65, 20, 30}, {27, 32, 39, 19, 25}, {34, 36, 37, 21, 61}};
+        double[] plainNeed = {1.49, 1.52, 1.58};
+        StreamProbe.Result[] sharp = new StreamProbe.Result[3], plain = new StreamProbe.Result[3], sharpAlone = new StreamProbe.Result[3];
+        for (int k = 0; k < 3; k++) {
+            sharpAlone[k] = look(0, 7, 4, sharpMbps[k], sharpWait[k]);
+            sharp[k] = look(0, 7, 4, sharpMbps[k], sharpWait[k]);
+            plain[k] = look(0, plainNeed[k], 7, plainMbps[k], null);
+            for (int j = k - 1; j >= 0; j--) { sharp[k].earlier.add(sharp[j].snapshot()); plain[k].earlier.add(plain[j].snapshot()); }
+        }
+        // One failed piece of five isn't a cliff any more: something is lost, not the whole 300 of "steady".
+        assertFalse(sharpAlone[1].steady());
+        double lost = sharpAlone[0].score() - sharpAlone[1].score();
+        assertTrue("a hiccup costs something: " + lost, lost > 60);
+        assertTrue("…but not everything: " + lost, lost < 250);
+        // Judged with the tests before, the scores move far less than each test alone.
+        double swingAlone = spread(sharpAlone), swing = spread(sharp);
+        assertTrue(swing + " < " + swingAlone, swing < swingAlone * 0.75);
+        assertTrue("a server that's fine every time scores the same every time: " + spread(plain), spread(plain) <= 12);
+        // The same picture gets the same quality points, measured at 1.49 Mbps or 1.58.
+        assertTrue(Math.abs(plain[0].qualityPoints() - plain[2].qualityPoints()) <= 2);
+        // The pick: the sharp one at first (clearly ahead); once it hiccups, the plain one, and it stays: the sharp
+        // one's hiccups are remembered, so a good test right after doesn't swing it back.
+        Map<String, StreamProbe.Result> res = new java.util.LinkedHashMap<>();
+        String pick = null;
+        String[] picks = new String[3];
+        for (int k = 0; k < 3; k++) {
+            res.put("Sharp", sharp[k]);
+            res.put("Plain", plain[k]);
+            pick = Servers.rank(res, pick).get(0);
+            picks[k] = pick;
+        }
+        assertEquals("Sharp", picks[0]);
+        assertEquals("Plain", picks[1]);
+        assertEquals("Plain", picks[2]);
+        // After its hiccups, with nothing wrong for a while, a server is steady again.
+        StreamProbe.Result fine = look(0, 7, 4, sharpMbps[0], null);
+        assertTrue(after(fine, look(0, 7, 4, sharpMbps[0], null), sharpAlone[1]).steady());
+        assertTrue(fine.steadiness(), fine.steadiness().contains("trouble with 1 of 15 pieces over 3 tests"));
+    }
+
+    static double spread(StreamProbe.Result[] rs) {
+        double lo = Double.MAX_VALUE, hi = 0;
+        for (StreamProbe.Result r : rs) { lo = Math.min(lo, r.score()); hi = Math.max(hi, r.score()); }
+        return hi - lo;
+    }
+
+    @Test public void aTie_keepsThePickFromBefore_aRealLeadChangesIt() {
+        StreamProbe.Result a = made(true, true, 720, 3, 6), b = made(true, true, 720, 3, 6);
+        b.startMs = 2800; // a hair behind (10 points)
+        Map<String, StreamProbe.Result> res = new java.util.LinkedHashMap<>();
+        res.put("A", a);
+        res.put("B", b);
+        assertTrue(a.score() - b.score() > 0 && a.score() - b.score() <= Servers.TIE);
+        assertEquals("no pick before: the higher score", "A", Servers.rank(res, null).get(0));
+        List<String> kept = Servers.rank(res, "B");
+        assertEquals("B was the pick and is within a tie: it stays", "B", kept.get(0));
+        assertTrue(Servers.keptPick(res, kept));
+        String[] lines = Servers.lines(res, kept);
+        assertTrue(lines[0], lines[0].startsWith("⭐  B  ·  score " + Math.round(b.score()) + "\nstays your pick: A is within " + Servers.TIE + " points"));
+        assertTrue("every server shows its score", lines[1].startsWith("A  ·  score " + Math.round(a.score()) + "\n"));
+        assertTrue(lines[1], lines[1].endsWith("quality " + a.qualityPoints() + " · steadiness " + a.consistency()));
+        // Clearly behind: the pick changes.
+        res.put("B", made(true, true, 360, 3, 6));
+        assertEquals("A", Servers.rank(res, "B").get(0));
+        assertEquals("a server that's gone isn't kept", "A", Servers.rank(res, "C").get(0));
+        // A failed server shows no score.
+        StreamProbe.Result dead = new StreamProbe.Result();
+        dead.error = "no video started in 10 s";
+        res.put("B", dead);
+        assertEquals("B\n✗ no video started in 10 s", Servers.lines(res, Servers.rank(res, null))[1]);
+    }
+
+    @Test public void quality_fromTheBitrate_isOneSmoothScale() {
+        int last = 5;
+        for (double m = 0.1; m <= 20; m += 0.1) {
+            int q = StreamProbe.Result.bitratePoints(m);
+            assertTrue(m + " Mbps: " + q + " after " + last, q >= last && q - last <= 4);
+            last = q;
+        }
+        assertEquals(80, last);
+        // About what each resolution gets: 540p's 2 Mbps, 720p's 4-7, 1080p's 10 and more.
+        assertEquals(45, StreamProbe.Result.bitratePoints(2));
+        assertTrue(Math.abs(StreamProbe.Result.bitratePoints(5.5) - 60) <= 3);
+        assertTrue(StreamProbe.Result.bitratePoints(12) >= 70);
+    }
+
+    @Test public void tooSlowEveryOtherTest_isTooSlow_untilItKeepsUpForAWhile() {
+        double[] crawl = {0.6, 2.0, 3.0, 1.5, 2.5}, fair = {8.5, 14, 17, 9, 18};
+        StreamProbe.Result bad = look(0, 6, 6, crawl, new long[]{4000, 1200, 900, 1500, 2000});
+        assertTrue(bad.cantKeepUp());
+        // A minute later it happens to keep up: by that test alone it would be back among the good ones.
+        StreamProbe.Result lucky = look(0, 6, 6, fair, null);
+        assertFalse(lucky.cantKeepUp());
+        double alone = lucky.score();
+        after(lucky, bad);
+        assertTrue("too slow a minute ago: it has to keep up twice in a row", lucky.cantKeepUp());
+        assertFalse(lucky.cantKeepUpNow());
+        assertTrue(lucky.steadiness(), lucky.steadiness().startsWith("✗ too slow to keep up in the test before this one"));
+        assertTrue(lucky.score() < alone - 800);
+        // What's remembered of that test is that it kept up by itself, so the next one that does is clear.
+        assertFalse(lucky.snapshot().slow);
+        assertTrue(bad.snapshot().slow);
+        StreamProbe.Result third = after(look(0, 6, 6, fair, null), look(0, 6, 6, fair, null), bad);
+        assertFalse(third.steadiness(), third.cantKeepUp());
+    }
+
+    @Test public void aPlayerAllowedOnlySomeOfTheTime_isSaid_andScoresBetweenAllowedAndNot() {
+        StreamProbe.Result yes = made(true, true, 720, 3, 6), no = made(true, false, 720, 3, 6);
+        StreamProbe.Result varies = after(made(true, true, 720, 3, 6), no);
+        assertTrue(varies.corsVaries());
+        assertTrue(varies.tvLine(), varies.tvLine().startsWith("📺? may not always play on the TV"));
+        assertTrue(varies.score() < yes.score() && varies.score() > no.score());
+        StreamProbe.Result back = after(made(true, false, 720, 3, 6), yes);
+        assertEquals("whichever answer came this time", varies.score(), back.score(), 0.5);
+        assertFalse(after(made(true, true, 720, 3, 6), yes).corsVaries());
+    }
+
+    @Test public void memory_keepsAFewNumbersPerServer_noAddresses_andForgets() {
+        String page = "https://streams.example/game/1234?utm=x";
+        Map<String, StreamProbe.Result> res = new java.util.LinkedHashMap<>();
+        Map<String, String> streams = new java.util.HashMap<>();
+        res.put("Server 1", look(0, 7, 4, new double[]{13, 22, 28, 46, 0}, null));
+        streams.put("Server 1", "https://edge-7.videos.example/secret-token/live/index.m3u8");
+        StreamProbe.Result dead = new StreamProbe.Result();
+        res.put("Server 2", dead);
+        assertTrue(TestMemory.earlier(app, page, "Server 1", streams.get("Server 1")).isEmpty());
+        TestMemory.note(app, page, res, streams, "Server 1");
+        // The next test of the page (its address differing only in what follows the "?"): what was found counts.
+        List<StreamProbe.Earlier> e = TestMemory.earlier(app, "https://streams.example/game/1234", "Server 1", "https://edge-9.videos.example/other-token/live/index.m3u8");
+        assertEquals(1, e.size());
+        assertEquals(5, e.get(0).pieces);
+        assertEquals(1, e.get(0).troubles);
+        assertEquals(res.get("Server 1").consistencyNow(), e.get(0).consistency);
+        assertTrue(e.get(0).corsChecked && e.get(0).corsOk);
+        assertFalse(e.get(0).slow);
+        assertEquals("Server 1", TestMemory.best(app, page));
+        // Nothing for a server that didn't play, another page, or a button that now leads to another site.
+        assertTrue(TestMemory.earlier(app, page, "Server 2", "https://edge-7.videos.example/x.m3u8").isEmpty());
+        assertTrue(TestMemory.earlier(app, "https://streams.example/game/5678", "Server 1", streams.get("Server 1")).isEmpty());
+        assertTrue(TestMemory.earlier(app, page, "Server 1", "https://elsewhere.example/live/index.m3u8").isEmpty());
+        // What's kept: numbers and fingerprints, no page, no server name, no token.
+        String kept = Prefs.sp(app).getString(TestMemory.PREF, "");
+        assertFalse(kept, kept.contains("example") || kept.contains("secret") || kept.contains("game") || kept.contains("token"));
+        // At most three tests a server, newest first.
+        for (int k = 0; k < 4; k++) TestMemory.note(app, page, res, streams, null);
+        assertEquals(TestMemory.RUNS, TestMemory.earlier(app, page, "Server 1", streams.get("Server 1")).size());
+        assertNull("the last test picked none", TestMemory.best(app, page));
+        // "Clear data → Chromecast" forgets it.
+        PrivacyTools.forgetChromecast(app);
+        assertTrue(TestMemory.earlier(app, page, "Server 1", streams.get("Server 1")).isEmpty());
+    }
+
+    @Test public void aStreamsOtherPlaylists_stillReloadingAfterASwitch_arentTheNextServers() throws Exception {
+        assertTrue(Servers.sameStream("https://v.example/t0k/ch/index.m3u8", "https://v.example/t0k/ch/tracks-v1a1/mono.m3u8?x=1"));
+        assertTrue(Servers.sameStream("https://v.example/t0k/ch/tracks-v1a1/mono.m3u8", "https://v.example/t0k/ch/index.m3u8"));
+        assertFalse("another token: another load", Servers.sameStream("https://v.example/t0k/ch/index.m3u8", "https://v.example/t1k/ch/tracks-v1a1/mono.m3u8"));
+        assertFalse("side by side may be two streams", Servers.sameStream("https://v.example/hls/one.m3u8", "https://v.example/hls/two.m3u8"));
+        assertFalse("a whole site isn't one stream", Servers.sameStream("https://v.example/one.m3u8", "https://v.example/live/two.m3u8"));
+        Servers.forgetSeen();
+        // Server 1 is playing as the test starts: so far the page asked for its master playlist only. Its quality
+        // level's playlist follows, and keeps reloading after Server 2 is clicked, until Server 2's own video comes.
+        final String master = base + "/one/master.m3u8", level = base + "/one/v1/media.m3u8", two = base + "/two/media.m3u8";
+        final String[] last = {master};
+        final long[] at = {android.os.SystemClock.uptimeMillis()};
+        final long[] clicked2 = {0};
+        Servers.Page page = new Servers.Page() {
+            @Override public void eval(String js, android.webkit.ValueCallback<String> cb) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("var l=\"(Server \\d)\"").matcher(js);
+                if (m.find() && m.group(1).equals("Server 2") && clicked2[0] == 0) clicked2[0] = android.os.SystemClock.uptimeMillis();
+                if (cb != null) cb.onReceiveValue("\"ok\"");
+            }
+            @Override public void open(String url) {}
+            @Override public String lastStream() { tick(); return last[0]; }
+            @Override public long lastStreamAt() { tick(); return at[0]; }
+            void tick() {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (clicked2[0] == 0) { if (!last[0].equals(level) && now - at[0] > 300) { last[0] = level; at[0] = now; } return; }
+                long since = now - clicked2[0];
+                if (since > 4000) { if (!last[0].equals(two)) { last[0] = two; at[0] = now; } }
+                else if (since > 1000) { last[0] = level; at[0] = now; }   // Server 1's player, still reloading
+            }
+            @Override public Map<String, String> lastStreamHeaders() { return null; }
+            @Override public String pageUrl() { return "https://streams.example/game"; }
+            @Override public android.content.Context context() { return app; }
+            @Override public void startVideo() {}
+        };
+        List<Servers.Server> servers = FinderTest.srv("Server 1", "Server 2");
+        final Map<String, StreamProbe.Result>[] done = new Map[1];
+        Servers.test(page, servers, new Servers.Progress() {
+            @Override public void step(String label, int index, int count) {}
+            @Override public void done(Map<String, StreamProbe.Result> results, List<String> ranked) { done[0] = results; }
+        });
+        for (int k = 0; k < 3000 && done[0] == null; k++) { ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS); Thread.sleep(2); }
+        assertNotNull("the test finished", done[0]);
+        String log = TvLog.text();
+        assertTrue(log, log.contains("Server 1: video " + TvLog.url(master)));
+        assertTrue("Server 2 got its own video, not Server 1's still reloading: " + log, log.contains("Server 2: video " + TvLog.url(two)));
+        assertFalse(log, log.contains("Server 2: video " + TvLog.url(level)));
+        // The test is remembered: the next one of this page counts it in.
+        assertEquals(1, TestMemory.earlier(app, "https://streams.example/game", "Server 2", two).size());
+        assertNotNull(TestMemory.best(app, "https://streams.example/game"));
+    }
 }

@@ -101,6 +101,7 @@ final class PrivacyTools {
 
     static void forgetChromecast(Context c) {
         TvHistory.clear(c);
+        TestMemory.clear(c);
         if (Chromecast.active()) Chromecast.stop();
         Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove("ch.target").remove("ch.cc.name").remove("ch.cc.host").remove("ch.cc.port").remove(GoogleHome.HINT_PREF)
                 .remove(YouTubeCast.OLD_ID_PREF).apply();

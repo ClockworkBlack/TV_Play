@@ -55,6 +55,15 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.15
+
+- **Test memory** (`TestMemory`): so that testing a page's servers again gives the same answer, a few numbers of
+  each server's last tests are kept for 30 minutes (pieces tried, how many were trouble, a steadiness figure, whether
+  it kept up, whether the TV's player was allowed), and which server was picked. No addresses: the page and the
+  stream's site appear only as 12-character one-way fingerprints (SHA-256, cut), next to the button's label
+  ("Server 2"). At most 3 tests a server and 40 pages; kept with the Cast settings, cleared by "Clear data →
+  Chromecast". Nothing is sent anywhere.
+
 ### Changed in 4.12
 
 - The request headers a page's player sent for a stream (Referer, Origin…) are kept in memory for the newest 40

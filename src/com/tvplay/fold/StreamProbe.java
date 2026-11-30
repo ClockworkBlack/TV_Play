@@ -62,6 +62,17 @@ final class StreamProbe {
         double realtime() { return segSeconds > 0 ? fullMs() / 1000.0 / segSeconds : 0; }
     }
 
+    /** What one earlier test of a server found, in a few numbers (no addresses). */
+    static final class Earlier {
+        /** Pieces tried, and how many were trouble (failed, slow, or late). */
+        int pieces, troubles;
+        /** That test's steadiness, 0-100. */
+        int consistency;
+        /** It couldn't keep up with the video in that test. */
+        boolean slow;
+        boolean corsChecked, corsOk;
+    }
+
     static final class Result {
         boolean ok;
         String error;
@@ -108,6 +119,12 @@ final class StreamProbe {
         boolean hiddenPieces;
         /** Its "playlist" is its player's own JSON document (the phone turns it into HLS for the TV). */
         boolean jsonPlaylist;
+        /**
+         * What tests of this same server found in the last minutes, newest first. A test times only a handful of
+         * pieces, so one hiccup would swing a verdict made on that test alone: verdicts are made on these too, each
+         * counting half as much as the one after it.
+         */
+        final List<Earlier> earlier = new ArrayList<>();
 
         /** The TV gets and plays it by itself. */
         boolean direct() { return tvOk && !hiddenPieces && !jsonPlaylist; }
@@ -184,6 +201,12 @@ final class StreamProbe {
 
         /** The same, leaving out the single slowest piece when [dropWorst] and at least three were measured. */
         double keepUpRatio(boolean dropWorst) {
+            double[] fp = fetchPlay(dropWorst);
+            return fp[1] > 0 ? fp[0] / fp[1] : 0;
+        }
+
+        /** {fetch time, play time} of the measured pieces together, ms. */
+        double[] fetchPlay(boolean dropWorst) {
             double fetch = 0, play = 0, worst = -1, worstPlay = 0;
             int n = 0;
             for (Sample s : samples) {
@@ -195,8 +218,9 @@ final class StreamProbe {
                 n++;
             }
             if (dropWorst && n >= 3) { fetch -= worst * worstPlay; play -= worstPlay * 1000; }
-            return play > 0 ? fetch / play : 0;
+            return new double[]{fetch, play};
         }
+
 
         /** The pieces' download time / play time on average (above 1: it can't keep up). 0 if unknown. */
         double averageRealtime() {
@@ -206,12 +230,71 @@ final class StreamProbe {
             return n == 0 ? 0 : sum / n;
         }
 
-        /** Every piece arrived, the slowest still comfortably faster than needed, and a live playlist kept moving. */
-        boolean steady() {
-            if (!ok || failures() > 0) return false;
-            double rt = worstRealtime();
-            boolean fastEnough = needMbps > 0 ? minHeadroom() >= 1.5 : rt > 0 ? rt <= 0.67 : slowest() >= 3;
-            return fastEnough && !stalled();
+        /**
+         * A piece that would trouble a player: it failed, came less than 1.5× as fast as the stream needs, or took
+         * longer to get than to play (waiting for its first byte included).
+         */
+        boolean trouble(Sample s) {
+            if (!s.ok) return true;
+            double rt = realtime(s);
+            if (needMbps > 0) return s.mbps < needMbps * 1.5 || rt > 1;
+            return rt > 0 ? rt > 0.67 : s.mbps < 3;
+        }
+
+        /** Pieces tried in this test (1 for a result made by hand from a speed alone). */
+        int piecesNow() { return samples.isEmpty() ? 1 : samples.size(); }
+
+        /** How many of them were trouble. */
+        int troublesNow() {
+            if (samples.isEmpty()) return (needMbps > 0 ? mbps < needMbps * 1.5 : mbps < 3) ? 1 : 0;
+            int n = 0;
+            for (Sample s : samples) if (trouble(s)) n++;
+            return n;
+        }
+
+        /**
+         * The share of pieces that are trouble, estimated from this test and the earlier ones. A handful of pieces
+         * proves little, so the estimate starts from "probably fine" and moves with the evidence: no trouble in 5
+         * pieces gives 5%, one in 5 gives 15%, one in 15 (three tests) 9%.
+         */
+        double troubleRate() {
+            double t = troublesNow(), n = piecesNow(), w = 1;
+            for (Earlier e : earlier) { w *= EARLIER_WEIGHT; t += e.troubles * w; n += e.pieces * w; }
+            return (t + 0.5) / (n + 5);
+        }
+
+        /** An earlier test counts this much of the one after it. */
+        static final double EARLIER_WEIGHT = 0.5;
+        /** Steady up to this share of troubled pieces; no steadiness bonus left at NOT_STEADY_RATE. */
+        static final double STEADY_RATE = 0.10, NOT_STEADY_RATE = 0.25;
+
+        /** Its pieces arrive without trouble (as far as this test and the earlier ones show), and a live playlist kept moving. */
+        boolean steady() { return ok && !stalled() && troubleRate() <= STEADY_RATE + 1e-9; }
+
+        /** 0-300 for the score: all of it while steady, less the more of its pieces are trouble (no cliff at one hiccup). */
+        double steadyPoints() {
+            if (!ok || stalled()) return 0;
+            double left = (NOT_STEADY_RATE - troubleRate()) / (NOT_STEADY_RATE - STEADY_RATE);
+            return 300 * Math.max(0, Math.min(1, left));
+        }
+
+        /** The TV's player is allowed sometimes and sometimes not: the server's CORS answer changed between tests. */
+        boolean corsVaries() {
+            if (!corsChecked) return false;
+            for (Earlier e : earlier) if (e.corsChecked && e.corsOk != corsOk) return true;
+            return false;
+        }
+
+        /** This test in a few numbers, to judge the next test of this server with. */
+        Earlier snapshot() {
+            Earlier e = new Earlier();
+            e.pieces = piecesNow();
+            e.troubles = troublesNow();
+            e.consistency = consistencyNow();
+            e.slow = cantKeepUpNow();
+            e.corsChecked = corsChecked;
+            e.corsOk = corsOk;
+            return e;
         }
 
         /**
@@ -219,6 +302,15 @@ final class StreamProbe {
          * load, whatever else is good about it.
          */
         boolean cantKeepUp() {
+            if (!ok) return false;
+            if (cantKeepUpNow()) return true;
+            // It kept up this time, but not in the test before: a server that's too slow every other minute is too
+            // slow. It has to keep up twice in a row.
+            return !earlier.isEmpty() && earlier.get(0).slow;
+        }
+
+        /** The same, going by this test alone. */
+        boolean cantKeepUpNow() {
             if (!ok) return false;
             // Slower than it plays overall, and still so without its single worst piece (one slow answer is a hiccup
             // a player's buffer rides out; a server that's slow throughout isn't).
@@ -292,15 +384,37 @@ final class StreamProbe {
             else if (height >= 480) q = 35;
             else if (height >= 360) q = 20;
             else if (height > 0) q = 10;
-            else if (needMbps >= 6) q = 70;
-            else if (needMbps >= 3) q = 55;
-            else if (needMbps >= 1.5) q = 40;
-            else q = 30;
+            else q = bitratePoints(needMbps);
             return q + (fps >= 49 ? 10 : 0);
+        }
+
+        /**
+         * Picture quality from the bitrate alone, on one smooth scale (no steps: a stream measured at 1.4 Mbps one
+         * time and 1.6 the next is the same picture), set to agree with what live streams of each resolution
+         * usually carry: about 2 Mbps for 540p, 4-7 for 720p, 10 and more for 1080p.
+         */
+        static int bitratePoints(double mbps) {
+            double[][] at = {{0, 5}, {0.4, 10}, {0.8, 20}, {1.2, 33}, {2, 45}, {4, 55}, {7, 62}, {10, 70}, {16, 80}};
+            if (mbps <= 0) return 30; // unknown: neither good nor bad
+            for (int i = 1; i < at.length; i++) {
+                if (mbps <= at[i][0]) {
+                    double f = (mbps - at[i - 1][0]) / (at[i][0] - at[i - 1][0]);
+                    return (int) Math.round(at[i - 1][1] + f * (at[i][1] - at[i - 1][1]));
+                }
+            }
+            return 80;
         }
 
         /** 0-100: how steadily it arrives (slowest piece's margin, even speeds, no failures, live playlist moving). */
         int consistency() {
+            if (!ok) return 0;
+            double c = consistencyNow(), n = 1, w = 1;
+            for (Earlier e : earlier) { w *= EARLIER_WEIGHT; c += e.consistency * w; n += w; }
+            return (int) Math.round(c / n);
+        }
+
+        /** The same, going by this test alone. */
+        int consistencyNow() {
             if (!ok) return 0;
             double margin = needMbps > 0 ? minHeadroom() : worstRealtime() > 0 ? 1 / worstRealtime() : slowest() / 3;
             double c = Math.min(margin / 3.0, 1.0) * 60;            // 3x faster than needed, even at its slowest: full marks
@@ -320,11 +434,12 @@ final class StreamProbe {
             double s = 0;
             if (direct()) s += 1000;
             else if (viaPhone()) s += 600;                      // plays through the phone: after the ones the TV gets itself
-            if (direct() && (!corsChecked || corsOk)) s += 400;
+            if (direct() && corsVaries()) s += 200;             // its player is allowed only some of the time
+            else if (direct() && (!corsChecked || corsOk)) s += 400;
             if (keyError != null || drm()) s -= 600;
             if (cantKeepUp()) s -= 900;                         // it would keep stopping to load: below all that keep up
             if (stalled()) s -= 700;                            // the TV plays the pieces listed, then stops
-            if (steady()) s += 300;
+            s += steadyPoints();                                // all 300 while steady, less with every troubled piece
             s += qualityPoints();
             s += consistency() * STEADINESS_WEIGHT;          // steadiness counts a little more than picture quality
             s -= Math.min(startMs, 10000) / 1000.0 * 5;
@@ -370,6 +485,7 @@ final class StreamProbe {
             if (!tvOk) return "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ")";
             if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
             if (drm()) return "⚠ protected (" + encryption + "): won't play on the TV";
+            if (corsVaries()) return "📺? may not always play on the TV (the server allows its player only some of the time)";
             if (corsChecked && !corsOk) return "📺? may not play on the TV (its player isn't allowed: CORS " + cors + ")";
             if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)"
                     + (!relayOn ? "" : phoneRefused() ? "; through your phone too (" + phoneFailed + "×)" : "; 📡 goes through your phone");
@@ -377,6 +493,7 @@ final class StreamProbe {
         }
 
         String steadiness() {
+            if (cantKeepUp() && !cantKeepUpNow()) return "✗ too slow to keep up in the test before this one (it kept up this time; twice in a row counts)";
             if (cantKeepUp()) {
                 if (keepUpRatio() > 0) return String.format(Locale.US, "✗ too slow to keep up (getting its pieces takes %.0f%% of their play time)", keepUpRatio() * 100);
                 if (needMbps > 0) return String.format(Locale.US, "✗ too slow to keep up (it arrives at %.1f Mbps on average; it needs %.1f)", mbps, needMbps);
@@ -384,13 +501,34 @@ final class StreamProbe {
             }
             if (needMbps > 0) {
                 double h = minHeadroom();
-                String verdict = h >= 1.5 ? "✓ smooth" : "· may buffer";
-                return (steady() ? "steady " : failures() > 0 ? "unsteady " : "") + verdict + " (slowest piece " + times(h) + " what it needs)";
+                return verdict() + " (slowest piece " + times(h) + " what it needs" + hiccups() + ")";
             }
             double rt = worstRealtime();
-            if (rt > 0) return (steady() ? "steady ✓ smooth" : "· may buffer")
-                    + String.format(Locale.US, " (slowest piece in %.0f%% of its play time)", rt * 100);
+            if (rt > 0) return verdict() + String.format(Locale.US, " (slowest piece in %.0f%% of its play time", rt * 100) + hiccups() + ")";
             return steady() ? "steady" : failures() > 0 ? "unsteady" : "";
+        }
+
+        /** "steady ✓ smooth", or what's wrong in a word or two. */
+        private String verdict() {
+            if (steady()) return "steady ✓ smooth";
+            if (stalled()) return "not steady";
+            return failures() > 0 ? "unsteady, may buffer" : "may buffer";
+        }
+
+        /** "; 1 of 5 pieces failed", "; trouble with 2 of 15 pieces over 3 tests", or nothing. */
+        private String hiccups() {
+            int t = troublesNow(), n = piecesNow(), tests = 1;
+            for (Earlier e : earlier) { t += e.troubles; n += e.pieces; tests++; }
+            if (t == 0) return "";
+            if (tests == 1) return failures() > 0 ? "; " + failures() + " of " + n + " pieces failed" : "";
+            return "; trouble with " + t + " of " + n + " pieces over " + tests + " tests";
+        }
+
+        /** "quality 40 · steadiness 92 (3 tests)": what the score is mostly made of, for the results list. */
+        String pointsLine() {
+            if (!ok) return "";
+            return "quality " + qualityPoints() + " · steadiness " + consistency()
+                    + (earlier.isEmpty() ? "" : " (" + (earlier.size() + 1) + " tests)");
         }
 
         /** "1.3×", or "0.04×" for tiny ratios (so they don't read as zero). */
@@ -464,6 +602,15 @@ final class StreamProbe {
             if (keepUpRatio() > 0) b.append(String.format(Locale.US, " · fetching takes %.0f%% of play time", keepUpRatio() * 100));
             if (cantKeepUp()) b.append(" · ✗ can't keep up");
             b.append(steady() ? " · steady" : " · not steady");
+            b.append(String.format(Locale.US, " · trouble with %d of %d pieces", troublesNow(), piecesNow()));
+            if (!earlier.isEmpty()) {
+                int t = 0, n = 0;
+                for (Earlier e : earlier) { t += e.troubles; n += e.pieces; }
+                b.append(String.format(Locale.US, " (and %d of %d in %d earlier test%s; about %.0f%% of pieces)", t, n, earlier.size(),
+                        earlier.size() == 1 ? "" : "s", troubleRate() * 100));
+                if (cantKeepUp() && !cantKeepUpNow()) b.append(" · couldn't keep up in the test before");
+                if (corsVaries()) b.append(" · CORS answer changes between tests");
+            }
             if (viaPhone()) {
                 if (phonePlayed > 0 || phoneFailed > 0) b.append(" · through the phone before: ").append(phoneHistory());
                 if (tvPlayed > 0 || tvFailed > 0) b.append(" · sent straight to the TV before: ").append(history()).append(" (not counted: the phone fixes that)");
@@ -471,7 +618,8 @@ final class StreamProbe {
                 if (tvPlayed > 0 || tvFailed > 0) b.append(" · TV before: ").append(history());
                 if (phoneCounts()) b.append(" · through the phone before: ").append(phoneHistory());
             }
-            b.append(String.format(Locale.US, " · quality %d, steadiness %d, score %.0f", qualityPoints(), consistency(), score()));
+            b.append(String.format(Locale.US, " · quality %d, steadiness %d%s, score %.0f", qualityPoints(), consistency(),
+                    earlier.isEmpty() ? "" : " (this test " + consistencyNow() + ")", score()));
             return b.toString();
         }
 

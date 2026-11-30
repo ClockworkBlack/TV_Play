@@ -273,6 +273,12 @@ final class Servers {
         /** When each server's first measurement finished (for spacing the second look). */
         final Map<String, Long> measuredAt = new java.util.HashMap<>();
         boolean secondLookDone;
+        /** Videos the page was already getting when the server now tried was clicked: not that server's. */
+        final java.util.Set<String> before = new java.util.HashSet<>();
+        /** Every video address the page was seen getting since the last click (they become "before" at the next one). */
+        final java.util.Set<String> heard = new java.util.HashSet<>();
+        /** Each server's video address (to tell, next time, whether its button still leads to the same site). */
+        final Map<String, String> streams = Collections.synchronizedMap(new java.util.HashMap<String, String>());
         /** Times the page was loaded afresh because it stopped reacting (at most once a test). */
         int reloads;
         void stop() { stopped = true; }
@@ -302,6 +308,13 @@ final class Servers {
         final Server s = servers.get(i);
         p.step(s.label, i, servers.size());
         final long switchedAt = SystemClock.uptimeMillis();
+        // Whatever the page is getting right now belongs to a server before this one.
+        t.before.clear();
+        t.before.addAll(t.heard);
+        t.heard.clear();
+        if (page.lastStream() != null) t.before.add(page.lastStream());
+        if (t.previousStream != null) t.before.add(t.previousStream);
+        if (t.initialStream != null && !s.label.equals(t.initialOf)) t.before.add(t.initialStream);
         select(page, s);
         page.eval("document.querySelectorAll('video').forEach(function(v){v.muted=true;})", null);
         for (long at : PLAY_AT) h.postDelayed(new Runnable() { @Override public void run() { if (!t.stopped && page.lastStreamAt() <= switchedAt + SETTLE_MS) page.startVideo(); } }, at);
@@ -322,13 +335,16 @@ final class Servers {
             @Override public void run() {
                 if (t.stopped) return;
                 long now = SystemClock.uptimeMillis();
+                if (page.lastStream() != null) t.heard.add(page.lastStream());
                 String seen = page.lastStreamAt() > switchedAt + SETTLE_MS ? page.lastStream() : null;
                 boolean own = s.label.equals(t.initialOf) && t.initialStream != null;
-                // The server already in use doesn't reload when clicked: its video is the one playing at the start.
-                if (own && now - switchedAt >= INITIAL_WAIT_MS && (seen == null || seen.equals(t.previousStream))) seen = t.initialStream;
                 // A playlist still reloading from the server before isn't this server's video (its player keeps
-                // refreshing it after the switch): never count it for this one.
-                else if (seen != null && seen.equals(t.previousStream)) seen = null;
+                // refreshing it after the switch, and not only the one measured: a stream's master playlist, its
+                // quality levels and its audio all reload): never count any of them for this one.
+                boolean stale = seen != null && (leftover(seen, t.before) || own && !seen.equals(t.initialStream) && sameStream(seen, t.initialStream));
+                // The server already in use doesn't reload when clicked: its video is the one playing at the start.
+                if (own && now - switchedAt >= INITIAL_WAIT_MS && (seen == null || stale)) seen = t.initialStream;
+                else if (stale) seen = null;
                 final String url = seen;
                 if (url == null && now - switchedAt < WAIT_MS) { h.postDelayed(this, POLL_MS); return; }
                 // Its frames are still loading (a slow connection, a long chain of embeds): a little longer.
@@ -362,6 +378,8 @@ final class Servers {
                     return;
                 }
                 TvLog.i("tester", s.label + ": video " + TvLog.url(url) + " after " + (now - switchedAt) + " ms; measuring");
+                t.streams.put(s.label, url);
+                final String pageUrl = page.pageUrl();
                 final Map<String, String> headers = page.lastStreamHeaders() != null ? new java.util.HashMap<>(page.lastStreamHeaders())
                         : WatchActivity.headersFor(page.context(), url, page.pageUrl());
                 final android.content.Context ctx = page.context();
@@ -379,6 +397,8 @@ final class Servers {
                         r.phoneFailed = phone[1];
                         r.phoneFamily = phone[2] == 1;
                         r.relayOn = TvRelay.enabled(ctx);
+                        // What its last tests found (minutes ago) counts too: a handful of pieces proves little.
+                        r.earlier.addAll(TestMemory.earlier(ctx, pageUrl, s.label, url));
                         TvLog.i("tester", s.label + ": " + r.details());
                         h.post(new Runnable() {
                             @Override public void run() {
@@ -440,14 +460,69 @@ final class Servers {
             t.stopped = true;
         }
         final Map<String, StreamProbe.Result> res = new LinkedHashMap<>(t.results);
+        String was = TestMemory.best(page.context(), page.pageUrl());
+        List<String> ranked = rank(res, was);
+        StringBuilder rk = new StringBuilder();
+        for (String l : ranked) rk.append(rk.length() == 0 ? "" : ", ").append(l).append(" (").append(Math.round(res.get(l).score())).append(")");
+        TvLog.i("tester", "ranking (plays on the TV → keeps up → steadiness ≥ quality → quick start; judged with each server's earlier tests of the last "
+                + TestMemory.KEEP_MS / 60000 + " min): " + rk + (keptPick(res, ranked) ? " · " + ranked.get(0) + " stays the pick: " + ranked.get(1) + " is within " + TIE + " points (a tie)" : ""));
+        TestMemory.note(page.context(), page.pageUrl(), res, t.streams, best(res, ranked));
+        p.done(res, ranked);
+    }
+
+    /** Two servers this close in score are a tie: which is ahead is chance, so the one picked before stays. */
+    static final int TIE = 30;
+
+    /**
+     * The servers best first, by score. Only if [was], the server picked last time, is just behind the best one (a
+     * tie, and as fit for the TV), it stays first: the pick changes when a server is really better, not by chance.
+     */
+    static List<String> rank(final Map<String, StreamProbe.Result> res, String was) {
         List<String> ranked = new ArrayList<>(res.keySet());
         Collections.sort(ranked, new Comparator<String>() {
             @Override public int compare(String a, String b) { return Double.compare(res.get(b).score(), res.get(a).score()); }
         });
-        StringBuilder rk = new StringBuilder();
-        for (String l : ranked) rk.append(rk.length() == 0 ? "" : ", ").append(l).append(" (").append(Math.round(res.get(l).score())).append(")");
-        TvLog.i("tester", "ranking (plays on the TV → keeps up → steady → steadiness ≥ quality → quick start): " + rk);
-        p.done(res, ranked);
+        if (was == null || ranked.size() < 2 || was.equals(ranked.get(0)) || !res.containsKey(was)) return ranked;
+        StreamProbe.Result top = res.get(ranked.get(0)), w = res.get(was);
+        boolean asFit = w.ok && (w.direct() || w.viaPhone()) && w.direct() == top.direct() && !w.cantKeepUp() && !w.stalled();
+        if (asFit && top.score() - w.score() <= TIE) { ranked.remove(was); ranked.add(0, was); }
+        return ranked;
+    }
+
+    /** The first server is there because it was the pick before and the second is no more than a tie ahead. */
+    static boolean keptPick(Map<String, StreamProbe.Result> res, List<String> ranked) {
+        return ranked.size() > 1 && res.get(ranked.get(0)).ok && res.get(ranked.get(0)).score() < res.get(ranked.get(1)).score();
+    }
+
+    /**
+     * The same address, or another playlist of the same stream: one lies in a folder below the other's (a master
+     * playlist and its quality levels). Two addresses side by side in one folder may be two streams: not counted.
+     */
+    static boolean sameStream(String a, String b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return true;
+        String fa = folder(plain(a)), fb = folder(plain(b));
+        return fa != null && fb != null && !fa.equals(fb) && (fa.startsWith(fb) || fb.startsWith(fa));
+    }
+
+    /** [url] is one of the videos the page was getting [before], or another playlist of one of them. */
+    static boolean leftover(String url, java.util.Collection<String> before) {
+        for (String b : before) if (sameStream(url, b)) return true;
+        return false;
+    }
+
+    private static String plain(String u) {
+        int q = u.indexOf('?'), f = u.indexOf('#');
+        int cut = q < 0 ? f : f < 0 ? q : Math.min(q, f);
+        return cut < 0 ? u : u.substring(0, cut);
+    }
+
+    /** The folder of an address (to its last slash); null when that's the site itself (every video of a site lies there). */
+    private static String folder(String plain) {
+        int host = plain.indexOf("://"), slash = plain.lastIndexOf('/');
+        if (host < 0) return null;
+        int first = plain.indexOf('/', host + 3);
+        return first < 0 || slash <= first ? null : plain.substring(0, slash + 1);
     }
 
     /** The results as list lines, best first. */
@@ -455,7 +530,10 @@ final class Servers {
         String[] out = new String[ranked.size()];
         for (int k = 0; k < ranked.size(); k++) {
             StreamProbe.Result r = res.get(ranked.get(k));
-            out[k] = (k == 0 && r.ok && (r.direct() || r.viaPhone()) ? "⭐  " : "") + ranked.get(k) + "\n" + r.summary();
+            out[k] = (k == 0 && r.ok && (r.direct() || r.viaPhone()) ? "⭐  " : "") + ranked.get(k)
+                    + (r.ok ? "  ·  score " + Math.round(r.score()) : "")
+                    + (k == 0 && keptPick(res, ranked) ? "\nstays your pick: " + ranked.get(1) + " is within " + TIE + " points (a tie)" : "")
+                    + "\n" + r.summary() + (r.ok ? "\n" + r.pointsLine() : "");
         }
         return out;
     }

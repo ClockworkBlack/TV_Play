@@ -424,6 +424,64 @@ public class ChromecastTest {
         spm.addIntentFilterForActivity(main, f);
     }
 
+    /** One button on the main screen ends every cast on the TV (YouTube too), even after TV Play was closed. */
+    @Test public void mainScreen_stopAllCasting_endsYouTubeToo_notTheIdleScreen() throws Exception {
+        final ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        final LinkedBlockingQueue<JSONObject> stops = new LinkedBlockingQueue<>();
+        Thread fake = new Thread(new Runnable() {
+            @Override public void run() {
+                try (Socket s = ss.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    while (true) {
+                        Chromecast.Message m = Chromecast.read(in);
+                        JSONObject j = new JSONObject(m.payload);
+                        if ("GET_STATUS".equals(j.optString("type"))) {
+                            Chromecast.write(out, new Chromecast.Message("receiver-0", "sender-0", Chromecast.NS_RECV,
+                                    "{\"type\":\"RECEIVER_STATUS\",\"requestId\":1,\"status\":{\"applications\":["
+                                            + "{\"appId\":\"E8C28D3C\",\"sessionId\":\"idle-1\",\"isIdleScreen\":true},"
+                                            + "{\"appId\":\"" + YouTubeCast.APP + "\",\"sessionId\":\"yt-1\",\"displayName\":\"YouTube\"}]}}"));
+                        } else if ("STOP".equals(j.optString("type"))) {
+                            stops.add(j);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        fake.setDaemon(true);
+        fake.start();
+        // TV Play was closed while YouTube kept playing on the TV: no live cast in the app, only the TV it used.
+        Chromecast.remember(app, new Chromecast.Device("Living Room TV", "127.0.0.1", ss.getLocalPort(), null));
+        assertNull(Chromecast.session());
+
+        ActivityController<MainActivity> mc = Robolectric.buildActivity(MainActivity.class).setup();
+        ShadowLooper.idleMainLooper();
+        TextView stop = (TextView) mc.get().getWindow().getDecorView().findViewWithTag("cast:stopall");
+        assertNotNull("one button on the main screen", stop);
+        assertEquals(View.VISIBLE, stop.getVisibility());
+        assertEquals("⏹  Stop all casting on Living Room TV", stop.getText().toString());
+        stop.performClick();
+        JSONObject first = stops.poll(5, TimeUnit.SECONDS);
+        assertNotNull("YouTube was stopped", first);
+        assertEquals("yt-1", first.getString("sessionId"));
+        assertNull("the TV's idle screen is left alone", stops.poll(700, TimeUnit.MILLISECONDS));
+        waitFor(new java.util.concurrent.Callable<Boolean>() {
+            @Override public Boolean call() { return "Chromecast stopped on Living Room TV.".equals(String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())); }
+        });
+        mc.pause().stop().destroy();
+        ss.close();
+
+        // Never cast to a TV: no button.
+        PrivacyTools.forgetChromecast(app);
+        ActivityController<MainActivity> mc2 = Robolectric.buildActivity(MainActivity.class).setup();
+        ShadowLooper.idleMainLooper();
+        assertEquals(View.GONE, mc2.get().getWindow().getDecorView().findViewWithTag("cast:stopall").getVisibility());
+        mc2.pause().stop().destroy();
+        assertFalse(Chromecast.castToStop(new JSONObject("{\"appId\":\"E8C28D3C\",\"sessionId\":\"x\",\"isIdleScreen\":true}")));
+        assertTrue(Chromecast.castToStop(new JSONObject("{\"appId\":\"CC1AD845\",\"sessionId\":\"x\"}")));
+    }
+
     @Test public void stopChromecast_worksEvenAfterTvPlayWasClosed() throws Exception {
         final FakeTv tv = new FakeTv();
         tv.start();

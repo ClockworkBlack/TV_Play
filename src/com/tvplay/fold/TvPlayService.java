@@ -205,7 +205,7 @@ public class TvPlayService extends Service {
             else nb.addAction(new Notification.Action.Builder(null, "⚡ Test results", results).build());
         }
         if (cs != null && cs.state.error == null) {
-            nb.addAction(new Notification.Action.Builder(null, "⏹ Stop casting", service(6, ACTION_CC_STOP)).build());
+            nb.addAction(new Notification.Action.Builder(null, "⏹ Stop all casting", service(6, ACTION_CC_STOP)).build());
             nb.addAction(new Notification.Action.Builder(null, "PAUSED".equals(cs.state.playerState) ? "Play" : "Pause",
                     service(5, ACTION_CC_PAUSE)).build());
             if (WatchActivity.canWatch()) {

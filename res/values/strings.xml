@@ -11,6 +11,6 @@
     <string name="sc_test_long">Test PS5 controller buttons</string>
     <string name="sc_web_short">TV Browser</string>
     <string name="sc_web_long">Show a web page on the TV</string>
-    <string name="sc_stopcast_short">Stop Chromecast</string>
-    <string name="sc_stopcast_long">Stop the Chromecast video on the TV</string>
+    <string name="sc_stopcast_short">Stop casting</string>
+    <string name="sc_stopcast_long">Stop all casting on the TV (YouTube too)</string>
 </resources>

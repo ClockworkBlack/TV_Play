@@ -55,6 +55,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.21
+
+- **⏹ Stop all casting** (main screen, notification, browser remote, home-screen shortcut) ends whatever is casting on
+  the TV, not only TV Play's own video player: YouTube, a cast TV Play left running after it was closed, or another
+  phone's cast. It sends the TV only the standard Cast STOP for each running cast app (session ids JSON-quoted, at most
+  8), never touches the TV's idle screen, and gives up after 6 seconds like before.
+
 ### Changed in 4.20
 
 - **PngVideo** decodes PNG pieces in memory (zlib via `java.util.zip.Inflater`, row filters undone) to get the video

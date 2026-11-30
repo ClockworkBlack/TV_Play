@@ -309,6 +309,9 @@ final class TvRelay {
             return base + id + "." + ext(url, kind);
         }
 
+        /** The first address handed to the TV (the stream itself). */
+        synchronized Item rootItem() { return byId.get("1"); }
+
         synchronized Item entry(String rest) {
             int dot = rest.indexOf('.');
             return byId.get(dot < 0 ? rest : rest.substring(0, dot));
@@ -529,6 +532,15 @@ final class TvRelay {
                         firstPiece = r.summary();
                         TvLog.i("relay", "first video piece: " + firstPiece + (r.playable() ? "" : " · ⚠ something here may stop the TV's player"));
                         if (!r.playable()) TvLog.i("relay", "its layout: " + r.layout());
+                    }
+                    if (!r.playable() && Samples.wanted(c)) {
+                        // The piece exactly as the server sent it (the disguise in front included), for working out
+                        // how to undo what the phone can't yet.
+                        byte[] raw = new byte[skip + whole.length];
+                        System.arraycopy(headBytes, 0, raw, 0, skip);
+                        System.arraycopy(whole, 0, raw, skip, whole.length);
+                        Item root = rootItem();
+                        Samples.save(c, raw, e.url, root == null ? null : root.url, e.headers, r.summary() + " · " + r.layout());
                     }
                     StringBuilder how = new StringBuilder();
                     byte[] fixed = TsCheck.repair(whole, 0, whole.length, r, how);

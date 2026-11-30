@@ -78,6 +78,20 @@ public class RelayTest {
         return o.toByteArray();
     }
 
+    /** A PNG, then packets of video with a byte slipped in after every few (no tables), like the server that hides its video deepest. */
+    static byte[] oddPiece() {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] png = pngThenTs(17000, 0);
+        o.write(png, 0, png.length);
+        for (int k = 0; k < 60; k++) {
+            byte[] p = new byte[188];
+            p[0] = 0x47; p[1] = 0x01; p[2] = 0x00; p[3] = (byte) (0x10 | (k & 15));
+            o.write(p, 0, 188);
+            if (k % 10 == 9) o.write(0x22);
+        }
+        return o.toByteArray();
+    }
+
     static void chunk(java.io.ByteArrayOutputStream o, String type, byte[] data) {
         int n = data.length;
         o.write(new byte[]{(byte) (n >>> 24), (byte) (n >>> 16), (byte) (n >>> 8), (byte) n}, 0, 4);
@@ -97,7 +111,7 @@ public class RelayTest {
         cdn.createContext("/", ex -> {
             String p = ex.getRequestURI().getPath();
             // Like the servers that refuse the TV: only the website's own player (its Referer) gets the stream.
-            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !p.startsWith("/real/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
+            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !p.startsWith("/real/") && !p.startsWith("/odd/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
                 refusedNoReferer.incrementAndGet();
                 ex.sendResponseHeaders(403, -1);
                 ex.close();
@@ -112,6 +126,8 @@ public class RelayTest {
             else if (p.endsWith("/big7.png")) { body = pngThenTs(200000, 40); type = "image/png"; }
             else if (p.equals("/real/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nr7.png\n#EXTINF:4,\nr8.png\n".getBytes(StandardCharsets.UTF_8);
             else if (p.startsWith("/real/r")) { body = realPiece(); type = "image/png"; }
+            else if (p.equals("/odd/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nq7.png\n".getBytes(StandardCharsets.UTF_8);
+            else if (p.startsWith("/odd/q")) { body = oddPiece(); type = "image/png"; }
             else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
             else if (p.equals("/open/live.json")) { body = "{\"target_duration\":4,\"segments\":[{\"sn\":7,\"cc\":0,\"duration\":4,\"url\":\"low/seg7.png\"}]}".getBytes(StandardCharsets.UTF_8); type = "application/json"; }
             else if (p.equals("/open/low/seg7.png")) { body = disguisedTs(); type = "image/png"; }
@@ -443,5 +459,45 @@ public class RelayTest {
         ChromecastTest.waitFor(() -> s.state.error != null);
         assertTrue(TvLog.text(), TvLog.text().contains("relay: the TV asked for: playlist"));
         Chromecast.stop();
+    }
+
+    @Test public void aPieceThatDoesntReadAsVideo_aSampleIsKeptOnce_withThePlayerPage() throws Exception {
+        Samples.reset();
+        assertTrue(Samples.wanted(app));
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null), base + "/odd/index.m3u8", CastMedia.HLS, "CH 1");
+        String via = tv.next("LOAD").getJSONObject("media").getString("contentId");
+        String media = new String((byte[]) get(via, "GET")[1], StandardCharsets.UTF_8);
+        get(media.split("\n")[4], "GET");
+        for (int k = 0; k < 200 && !TvLog.text().contains("sample"); k++) Thread.sleep(10);
+        String log = TvLog.text();
+        assertTrue(log, log.contains("relay: its layout:"));
+        assertTrue(log, log.contains("relay: kept a sample") || log.contains("relay: couldn't keep a sample in Downloads"));
+        assertFalse("once per app start", Samples.wanted(app));
+        assertEquals(1, Prefs.sp(app).getInt(Samples.PREF, 0));
+        PrivacyTools.forgetChromecast(app);
+        assertEquals(0, Prefs.sp(app).getInt(Samples.PREF, 0));
+        Chromecast.stop();
+    }
+
+    @Test public void theSampleText_namesThePlayerAndItsScripts_withoutCookies() {
+        String html = "<html><script src=\"/js/hls.min.js\"></script><script>var k=1;</script>"
+                + "<SCRIPT type='text/javascript' src='https://cdn.example/p.js?v=2&amp;x=1'></SCRIPT><script src=\"http://plain.example/a.js\"></script>"
+                + "<script src=\"/js/hls.min.js\"></script></html>";
+        java.util.List<String> src = Samples.scriptSources(html, "https://player.example/embed/1");
+        assertEquals(java.util.Arrays.asList("https://player.example/js/hls.min.js", "https://cdn.example/p.js?v=2&x=1"), src);
+        Map<String, String> h = new java.util.LinkedHashMap<>();
+        h.put("Referer", "https://player.example/embed/1");
+        h.put("Cookie", "session=secret");
+        h.put("User-Agent", "Mozilla/5.0");
+        java.util.List<String[]> scripts = new java.util.ArrayList<>();
+        scripts.add(new String[]{src.get(0), "function unwrap(b){}"});
+        String t = Samples.report("4.19", "https://cdn.example/q7.png", "https://cdn.example/index.m3u8", h, "check", 1234,
+                "https://player.example/embed/1", html, scripts);
+        assertTrue(t, t.contains("Referer: https://player.example/embed/1\n  User-Agent: Mozilla/5.0\n"));
+        assertFalse(t, t.contains("secret"));
+        assertTrue(t, t.contains("===== script: https://player.example/js/hls.min.js =====\nfunction unwrap(b){}"));
+        assertTrue(t, t.contains("piece: https://cdn.example/q7.png (1234 bytes"));
     }
 }

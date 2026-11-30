@@ -55,6 +55,16 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.19
+
+- **Relay samples** (`Samples`): when the phone relays a stream whose video pieces don't read as video, it writes
+  one piece (as the server sent it) and a text file to Downloads/TV Play through MediaStore (no storage
+  permission). The text holds the stream and piece addresses (which may carry the site's access tokens), the
+  request headers the player sent except Cookie and Authorization, what TsCheck found, and the player page's HTML
+  and up to 8 of its https scripts, fetched once with the player's User-Agent and Referer. Nothing is uploaded; the
+  files are yours to share or delete. Once per app start, at most 3 in all; "Clear data → Chromecast" resets the
+  count.
+
 ### Changed in 4.16
 
 - The phone relay reads each TS video piece whole into memory (at most 48 MB, never written to disk) to check and

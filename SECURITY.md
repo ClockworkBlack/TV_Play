@@ -55,6 +55,11 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.10
+
+- When a content check finds a JSON document, the log names its keys (never their values) and whether it mentions a
+  playlist, to learn how such players get their stream.
+
 ### Changed in 4.9
 
 - A content check on the hidden page that the server refused (HTTP 403) without a Referer is sent once more with the

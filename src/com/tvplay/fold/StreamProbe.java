@@ -192,11 +192,18 @@ final class StreamProbe {
 
         /** Notes a check of the live playlist at [at] (System.nanoTime): it [moved] on since the one before, or not. */
         void noteRefresh(boolean moved, long at) {
+            if (moved || changedAt == 0) changedAt = at;
+            long still = moved ? 0 : (at - changedAt) / 1_000_000;
+            // Unchanged for less than its pieces' length (and a half) says nothing yet: a server may refresh it
+            // only every piece or so. Stalled only when it stood still clearly longer.
+            if (!moved && targetDuration > 0 && still < targetDuration * 1000 * STALL_AFTER_PIECES) return;
             refreshChecked = true;
             advancing = moved;
-            if (moved || changedAt == 0) changedAt = at;
-            stillMs = moved ? 0 : (at - changedAt) / 1_000_000;
+            stillMs = still;
         }
+
+        /** A live playlist counts as stalled only after standing still this many piece lengths (tests: 0). */
+        static volatile double STALL_AFTER_PIECES = 1.5;
 
         /** The bitrate the pieces really carry: their full size over their play time, the largest seen; 0 if unknown. */
         double piecesMbps() {

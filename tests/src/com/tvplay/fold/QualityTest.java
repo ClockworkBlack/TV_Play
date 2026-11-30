@@ -72,6 +72,7 @@ public class QualityTest {
         Servers.SECOND_LOOK_AFTER_MS = 300;
         StreamProbe.REFRESH_MIN_MS = 200;
         StreamProbe.REFRESH_MAX_MS = 400;
+        StreamProbe.Result.STALL_AFTER_PIECES = 0;
         StreamProbe.forget();
         StreamProbe.testAllowHttp = true;
         TvLog.init(app);
@@ -129,6 +130,7 @@ public class QualityTest {
 
     @After public void tearDown() {
         Servers.RELOAD_SETTLE_MS = 7000;
+        StreamProbe.Result.STALL_AFTER_PIECES = 1.5;
         ServerJobs.reset();
         Chromecast.stop();
         Chromecast.testSockets = null;
@@ -507,6 +509,29 @@ public class QualityTest {
         Map<String, String> ref = new java.util.HashMap<>();
         ref.put("Referer", "https://player.example/embed/1");
         assertEquals(StreamSniff.HLS, StreamSniff.kind(base + "/guarded/live/1234.js", ref, null, why, null));
+    }
+
+    @Test public void livePlaylist_unchangedForLessThanAPieceAndAHalf_isntCalledStalled() {
+        StreamProbe.Result.STALL_AFTER_PIECES = 1.5;
+        StreamProbe.Result r = new StreamProbe.Result();
+        r.ok = true; r.live = true; r.targetDuration = 7;
+        long t0 = 1_000_000_000L;
+        r.changedAt = t0;
+        r.noteRefresh(false, t0 + 6_000_000_000L);    // 6 s on 7 s pieces: too soon to tell
+        assertFalse(r.refreshChecked);
+        assertFalse(r.stalled());
+        r.noteRefresh(false, t0 + 45_000_000_000L);   // 45 s: stalled
+        assertTrue(r.stalled());
+        assertEquals(45, r.stillSeconds());
+        r.noteRefresh(true, t0 + 50_000_000_000L);
+        assertFalse(r.stalled());
+    }
+
+    @Test public void jsonAnswers_tellTheirKeysNotTheirValues() {
+        String h = StreamSniff.jsonHint("{\"schema\":2,\"src\":\"https://x.example/live/a.m3u8\",\"token\":\"SECRET\"}".getBytes());
+        assertEquals("; keys schema, src, token; names an .m3u8", h);
+        assertFalse(h.contains("SECRET"));
+        assertEquals("", StreamSniff.jsonHint("<html>".getBytes()));
     }
 
     @Test public void clicks_pickTheButtonOnShow() {

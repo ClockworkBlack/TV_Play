@@ -134,7 +134,7 @@ final class StreamSniff {
             }
             byte[] b = java.util.Arrays.copyOf(head, got);
             String k = kindOf(b, type);
-            if (OTHER.equals(k)) why[0] = (type.isEmpty() ? "no type" : type) + ", starts " + hex(b, 8);
+            if (OTHER.equals(k)) why[0] = (type.isEmpty() ? "no type" : type) + ", starts " + hex(b, 8) + jsonHint(b);
             return k;
         } catch (IOException | RuntimeException e) {
             why[0] = StreamProbe.why(e);
@@ -142,6 +142,23 @@ final class StreamSniff {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    private static final Pattern JSON_KEY = Pattern.compile("\"([A-Za-z_][A-Za-z0-9_]{0,24})\"\\s*:");
+
+    /**
+     * For a JSON answer, its key names (never their values) and whether it mentions a playlist: some players get
+     * their stream as a JSON document of their own making. Empty for anything else.
+     */
+    static String jsonHint(byte[] b) {
+        String t = headText(b).trim();
+        if (!t.startsWith("{") && !t.startsWith("[")) return "";
+        java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
+        java.util.regex.Matcher m = JSON_KEY.matcher(t);
+        while (m.find() && keys.size() < 20) keys.add(m.group(1));
+        String l = t.toLowerCase(Locale.ROOT);
+        String says = l.contains("#extm3u") ? "; holds a playlist" : l.contains(".m3u8") ? "; names an .m3u8" : l.contains(".ts\"") || l.contains(".ts?") ? "; names .ts pieces" : "";
+        return keys.isEmpty() ? says : "; keys " + String.join(", ", keys) + says;
     }
 
     /** What [b] (a response's first bytes) with content type [type] is. */

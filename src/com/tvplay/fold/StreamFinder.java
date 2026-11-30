@@ -324,7 +324,7 @@ final class StreamFinder implements Servers.Page {
                         Servers.noteCheck(u, kind == null ? "couldn't fetch (" + why[0] + ")" : "not video (" + why[0] + ")");
                     }
                     if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
-                        TvLog.i("finder", "a playlist without a playlist address: " + TvLog.url(u.toString()));
+                        if (namedPlaylists.add(TvLog.url(u.toString()))) TvLog.i("finder", "a playlist without a playlist address: " + TvLog.url(u.toString()));
                         found(new CastMedia.Found(u.toString(), StreamSniff.castType(kind)), r, g);
                         return null; // the page fetches it itself, as before
                     }
@@ -352,6 +352,9 @@ final class StreamFinder implements Servers.Page {
         });
         return w;
     }
+
+    /** Playlists found by content already told in the log (a live one is fetched again every few seconds). */
+    final java.util.Set<String> namedPlaylists = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
     /** Checked by content per page load at most (hidden page only). */
     static final int MAX_SNIFFS = 80;

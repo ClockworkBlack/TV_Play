@@ -1101,6 +1101,15 @@ public class TvBrowserActivity extends Activity {
         media.clear(); // the next video the page loads is this server's
         if (pageCast() != null || autoCastTv != null) channelAutoUntil = SystemClock.uptimeMillis() + CHANNEL_AUTO_MS;
         Servers.select(pageDriver, server(label));
+        // The page's buttons sometimes ignore a scripted click: if nothing new loads, press once more like a finger.
+        final String chosen = label;
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || !chosen.equals(currentServer) || !media.isEmpty()) return;
+                TvLog.i("servers", chosen + ": nothing new loaded after the click; pressing once more, like a finger");
+                Servers.select(pageDriver, server(chosen), true);
+            }
+        }, 4000);
         if (fromYou) show("Switched to " + label + "." + (pageCast() != null ? " The TV follows once it plays." : ""), 3000);
         h.removeCallbacks(autoPlay);
         autoPlayTry = 0;

@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.17.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.18.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.

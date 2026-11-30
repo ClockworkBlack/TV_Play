@@ -106,12 +106,14 @@ final class StreamProbe {
         int payloadAt;
         /** The pieces hide their video deeper than the TV's player looks (e.g. inside a real PNG image). */
         boolean hiddenPieces;
+        /** Its "playlist" is its player's own JSON document (the phone turns it into HLS for the TV). */
+        boolean jsonPlaylist;
 
         /** The TV gets and plays it by itself. */
-        boolean direct() { return tvOk && !hiddenPieces; }
+        boolean direct() { return tvOk && !hiddenPieces && !jsonPlaylist; }
 
         /** It plays on the TV through the phone ("Through the phone" on): the phone fetches it, and unwraps it. */
-        boolean viaPhone() { return ok && relayOn && (hiddenPieces ? payloadAt > 0 : !tvOk); }
+        boolean viaPhone() { return ok && relayOn && (hiddenPieces ? payloadAt > 0 : !tvOk || jsonPlaylist); }
 
         /** What the first video piece really is ("TS", "TS after 8 bytes (disguised as PNG)", "unknown: starts …"). */
         String pieces;
@@ -235,7 +237,7 @@ final class StreamProbe {
         boolean drm() { return encryption != null && !encryption.equals("NONE") && !encryption.equals("AES-128"); }
 
         /** The TV can play it: TV-style requests answered, its player allowed (CORS), the key reachable, no DRM. */
-        boolean playsOnTv() { return ok && tvOk && !hiddenPieces && (!corsChecked || corsOk) && keyError == null && !drm(); }
+        boolean playsOnTv() { return ok && tvOk && !hiddenPieces && !jsonPlaylist && (!corsChecked || corsOk) && keyError == null && !drm(); }
 
         /** 0-110: picture quality from the resolution (or the bitrate), plus smooth motion (50/60 fps). */
         int qualityPoints() {
@@ -316,6 +318,8 @@ final class StreamProbe {
         String tvLine() {
             if (viaPhone() && phoneRefused()) return "📡✗ your TV refused this server " + phoneFailed + "× even through your phone";
             if (hiddenPieces && viaPhone()) return "📡 plays through your phone (its video is hidden inside images; the phone unwraps it)";
+            if (jsonPlaylist && viaPhone()) return "📡 plays through your phone (its playlist is its player's own JSON; the phone turns it into a normal one)";
+            if (jsonPlaylist && !hiddenPieces) return "⚠ its playlist is its player's own JSON: the TV can't read it" + (relayOn ? "" : " (📡 Through the phone is off)");
             if (hiddenPieces) return "⚠ video hidden inside images: the TV can't read it" + (relayOn ? " (and the phone couldn't find the video in them)" : "");
             if (!tvOk && relayOn) return "📡 plays through your phone (the server refuses the TV" + (tvError == null ? "" : ": " + tvError) + ")";
             if (!tvOk) return "⚠ browser only (TV refused" + (tvError == null ? "" : ": " + tvError) + ")";
@@ -495,6 +499,8 @@ final class StreamProbe {
             Fetched f = fetch(url, headers, MAX_PLAYLIST, false);
             r.issuer = f.issuer;
             String text = text(f.body);
+            String json = JsonPlaylist.toM3u8(text, f.finalUrl == null ? url : f.finalUrl);
+            if (json != null) { text = json; r.jsonPlaylist = true; }
             if (text.startsWith("#EXTM3U")) {
                 if (tvStyle) r.noteCors(f);
                 String mediaUrl = url;
@@ -583,7 +589,7 @@ final class StreamProbe {
             long t0 = System.nanoTime();
             Fetched f = fetch(r.mediaUrl, r.headers, MAX_PLAYLIST, false);
             if (r.tvStyle) r.noteCors(f);
-            Media m = media(text(f.body), r.mediaUrl);
+            Media m = media(asHls(f, r.mediaUrl), r.mediaUrl);
             if (m.segments.isEmpty()) throw new IOException("playlist emptied");
             if (r.live && r.lastSequence >= 0) {
                 String last = m.segments.get(m.segments.size() - 1).url;
@@ -617,7 +623,7 @@ final class StreamProbe {
             if (left > 0) Thread.sleep(left);
             Fetched f = fetch(r.mediaUrl, r.headers, MAX_PLAYLIST, false);
             if (r.tvStyle) r.noteCors(f);
-            Media m = media(text(f.body), r.mediaUrl);
+            Media m = media(asHls(f, r.mediaUrl), r.mediaUrl);
             if (m.segments.isEmpty()) return;
             String last = m.segments.get(m.segments.size() - 1).url;
             r.noteRefresh(m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri), System.nanoTime());
@@ -653,6 +659,13 @@ final class StreamProbe {
             sm.error = why(e);
         }
         return sm;
+    }
+
+    /** A fetched playlist's text, as HLS (a JSON playlist turned into one). */
+    static String asHls(Fetched f, String url) {
+        String t = text(f.body);
+        String j = JsonPlaylist.toM3u8(t, url);
+        return j != null ? j : t;
     }
 
     static String why(Throwable e) {
@@ -840,6 +853,8 @@ final class StreamProbe {
         /** The pieces hide their video deeper than the TV's player looks; where it starts (0 if not found). */
         boolean hidden;
         int payloadAt;
+        /** Its playlist is its player's own JSON: the TV can't read it (the phone turns it into HLS). */
+        boolean json;
     }
 
     private static final Map<String, Info> INFO = new ConcurrentHashMap<>();
@@ -858,6 +873,8 @@ final class StreamProbe {
             Fetched f = fetch(url, tvHeaders(), MAX_PLAYLIST, false);
             in.issuer = f.issuer;
             String text = text(f.body);
+            String json = JsonPlaylist.toM3u8(text, url);
+            if (json != null) { text = json; in.json = true; }
             if (text.startsWith("#EXTM3U")) {
                 tmp.noteCors(f);
                 String mediaUrl = url;

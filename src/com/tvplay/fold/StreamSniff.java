@@ -164,7 +164,7 @@ final class StreamSniff {
     /** What [b] (a response's first bytes) with content type [type] is. */
     static String kindOf(byte[] b, String type) {
         String text = StreamProbe.text(b);
-        if (text.startsWith("#EXTM3U")) return HLS;
+        if (text.startsWith("#EXTM3U") || JsonPlaylist.looksLike(text)) return HLS;
         if (text.contains("<MPD")) return DASH;
         if (StreamProbe.sniffFormat(b) != null) return MEDIA;
         String t = type == null ? "" : type;

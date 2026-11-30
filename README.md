@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.10.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.10.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.11.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.11.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -106,6 +106,9 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   Wi-Fi: on the same cast, by itself. Only that TV can fetch from it; it stops when the cast ends. Keep the phone on
   the same Wi-Fi (it uses some battery). The server tester shows such servers as "📡 plays through your phone",
   after the ones the TV gets itself. On by default; the Remote's "📡 Through the phone" button turns it off.
+- **A player's own JSON playlist:** some players get their live stream as a JSON list of pieces instead of an HLS
+  playlist. TV Play recognizes it, the server tester measures it like any playlist ("📡 plays through your phone (its
+  playlist is its player's own JSON…)"), and a cast goes through the phone, which hands the TV a plain HLS playlist.
 - **Video hidden inside images:** some servers wrap every video piece in a real PNG or WebP image. A few bytes of
   that the TV copes with; a whole image it doesn't. TV Play finds the video inside, the server tester says so
   ("📡 plays through your phone (its video is hidden inside images…)"), and such streams go through the phone from
@@ -174,7 +177,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-139 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+141 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

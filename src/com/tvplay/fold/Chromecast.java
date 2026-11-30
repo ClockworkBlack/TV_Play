@@ -983,10 +983,10 @@ final class Chromecast {
                         // The check found the TV can't get or read this stream itself: straight through the phone.
                         StreamProbe.Info in = StreamProbe.info(u);
                         if (in != null && !relayTried && !TvRelay.isRelay(u) && TvRelay.enabled(c)
-                                && (in.refused != null || in.hidden && in.payloadAt > 0)) {
+                                && (in.refused != null || in.hidden && in.payloadAt > 0 || in.json)) {
                             try {
                                 String r = TvRelay.relay(c, device.host, u, relayHeaders(c, u, pageUrl, sourceHeaders));
-                                TvLog.i("cast", (in.refused != null ? "its server refuses the TV (" + in.refused + ")" : "its video is hidden inside images")
+                                TvLog.i("cast", (in.refused != null ? "its server refuses the TV (" + in.refused + ")" : in.json ? "its playlist is its player's own JSON" : "its video is hidden inside images")
                                         + "; sending it through the phone");
                                 relayTried = true;
                                 if (u.equals(url)) url = r;

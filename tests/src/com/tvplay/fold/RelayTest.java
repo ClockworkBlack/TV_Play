@@ -100,6 +100,8 @@ public class RelayTest {
             else if (p.equals("/deep/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nbig7.png\n".getBytes(StandardCharsets.UTF_8);
             else if (p.endsWith("/big7.png")) { body = pngThenTs(200000, 40); type = "image/png"; }
             else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
+            else if (p.equals("/open/live.json")) { body = "{\"target_duration\":4,\"segments\":[{\"sn\":7,\"cc\":0,\"duration\":4,\"url\":\"low/seg7.png\"}]}".getBytes(StandardCharsets.UTF_8); type = "application/json"; }
+            else if (p.equals("/open/low/seg7.png")) { body = disguisedTs(); type = "image/png"; }
             else { ex.sendResponseHeaders(404, -1); ex.close(); return; }
             ex.getResponseHeaders().add("Content-Type", type);
             ex.sendResponseHeaders(200, body.length);
@@ -310,6 +312,18 @@ public class RelayTest {
         assertTrue(plain.score() > r.score());
         r.relayOn = false;
         assertTrue(r.tvLine(), r.tvLine().startsWith("⚠ video hidden inside images"));
+    }
+
+    @Test public void jsonPlaylist_theTvGetsItAsHls_throughThePhone() throws Exception {
+        String via = TvRelay.relay(app, "127.0.0.1", base + "/open/live.json", new HashMap<>());
+        Object[] r = get(via, "GET");
+        assertEquals(200, r[0]);
+        String text = new String((byte[]) r[1], StandardCharsets.UTF_8);
+        assertTrue(text, text.startsWith("#EXTM3U") && text.contains("#EXT-X-MEDIA-SEQUENCE:7") && text.contains("#EXTINF:4.000,"));
+        String seg = text.trim().split("\n")[text.trim().split("\n").length - 1];
+        assertTrue(seg, TvRelay.isRelay(seg));
+        assertEquals(base + "/open/low/seg7.png", TvRelay.original(seg));
+        assertEquals(0x47, ((byte[]) get(seg, "GET")[1])[0] & 0xFF);
     }
 
     @Test public void throughThePhone_whatTheTvDidCountsApart() throws Exception {

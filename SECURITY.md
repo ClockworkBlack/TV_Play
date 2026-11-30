@@ -55,6 +55,12 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.11
+
+- The phone relay also accepts a player's JSON list of pieces as the stream's playlist and hands the TV the same
+  pieces as an HLS playlist. Same limits as before: only the TV being cast to, only that stream's addresses, https
+  upstream, nothing stored.
+
 ### Changed in 4.10
 
 - When a content check finds a JSON document, the log names its keys (never their values) and whether it mentions a

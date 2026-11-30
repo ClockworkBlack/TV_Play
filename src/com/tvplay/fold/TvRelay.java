@@ -380,6 +380,9 @@ final class TvRelay {
                 }
                 byte[] b = readAll(h.getInputStream(), MAX_PLAYLIST);
                 String text = StreamProbe.text(b);
+                // A player's own JSON playlist: turned into a plain HLS one the TV reads.
+                String json = JsonPlaylist.toM3u8(text, h.getURL().toString());
+                if (json != null) text = json;
                 if (!text.startsWith("#EXTM3U")) {
                     complain("not a playlist: " + TvLog.url(e.url));
                     head(out, 502, "Bad Gateway", null, 0, null);

@@ -103,6 +103,13 @@ public class QualityTest {
                 body = fmp4(120_000);
             } else if (p.endsWith(".ts") || p.startsWith("/sh/access/")) {
                 body = ts(150_000);
+            } else if (p.startsWith("/jsonlive/") && p.endsWith(".json")) {
+                // A player's own JSON playlist (pieces listed with their numbers, lengths and addresses).
+                int s0 = 100 + n;
+                StringBuilder b = new StringBuilder("{\"schema_version\":1,\"stream_id\":\"x\",\"sequence\":" + s0 + ",\"target_duration\":1,\"segments\":[");
+                for (int i = 0; i < 4; i++) b.append(i == 0 ? "" : ",").append("{\"sn\":").append(s0 + i).append(",\"cc\":0,\"duration\":1.0,\"url\":\"s").append(s0 + i).append(".ts\"}");
+                body = b.append("]}").toString().getBytes();
+                ex.getResponseHeaders().add("Content-Type", "application/json");
             } else if (p.startsWith("/guarded/") && ex.getRequestHeaders().getFirst("Referer") == null) {
                 // Refuses anything that doesn't come from a page (hotlink protection).
                 ex.sendResponseHeaders(403, -1);
@@ -532,6 +539,28 @@ public class QualityTest {
         assertEquals("; keys schema, src, token; names an .m3u8", h);
         assertFalse(h.contains("SECRET"));
         assertEquals("", StreamSniff.jsonHint("<html>".getBytes()));
+    }
+
+    @Test public void jsonPlaylist_isTurnedIntoHls_andGoesThroughThePhone() {
+        String m = JsonPlaylist.toM3u8("{\"target_duration\":4,\"sequence\":7,\"segments\":[{\"sn\":7,\"cc\":0,\"duration\":4,\"url\":\"a/7.ts\"},"
+                + "{\"sn\":8,\"cc\":1,\"duration\":3.5,\"url\":\"https://cdn.example/8.ts\"}]}", "https://h.example/cdn/hls/list.json");
+        assertEquals("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4.000,\nhttps://h.example/cdn/hls/a/7.ts\n"
+                + "#EXT-X-DISCONTINUITY\n#EXTINF:3.500,\nhttps://cdn.example/8.ts\n", m);
+        assertNull(JsonPlaylist.toM3u8("{\"a\":1}", "https://h.example/x.json"));
+        assertNull(JsonPlaylist.toM3u8("#EXTM3U", "https://h.example/x.m3u8"));
+        assertEquals("content checks recognize it", StreamSniff.HLS, StreamSniff.kindOf("{\"schema_version\":1,\"segments\":[{\"url\":\"a.ts\"".getBytes(), "application/json"));
+        // The tester measures it as the playlist it stands for: live and moving, but not for the TV by itself.
+        StreamProbe.Result r = StreamProbe.measureForTv(base + "/jsonlive/list.json", null);
+        assertTrue(r.error, r.ok);
+        assertTrue(r.jsonPlaylist);
+        assertTrue(r.live && r.advancing);
+        assertFalse(r.direct());
+        assertFalse(r.playsOnTv());
+        assertTrue(r.tvLine(), r.tvLine().contains("JSON") && r.tvLine().contains("TV can't read it"));
+        r.relayOn = true;
+        assertTrue(r.viaPhone());
+        assertTrue(r.tvLine(), r.tvLine().startsWith("📡 plays through your phone (its playlist is its player's own JSON"));
+        assertTrue(StreamProbe.inspect(base + "/jsonlive/list.json").json);
     }
 
     @Test public void clicks_pickTheButtonOnShow() {

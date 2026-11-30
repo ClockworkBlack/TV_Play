@@ -655,6 +655,8 @@ final class Chromecast {
                         break;
                 }
                 if (!youtube() && "LOAD_FAILED".equals(t) && retryWithoutHint()) return;
+                if (!youtube() && "LOAD_FAILED".equals(t) && TvRelay.isRelay(url) && TvRelay.whatTheTvGot() != null)
+                    TvLog.i("relay", TvRelay.whatTheTvGot());
                 if (!youtube() && "LOAD_FAILED".equals(t) && !url.equals(failedUrl)) {
                     failedUrl = url;
                     // The stream's server refused the phone: that says nothing about what the TV can play.

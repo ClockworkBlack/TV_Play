@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.15.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.15.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.16.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.16.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -107,7 +107,7 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   "may not always play". And a playlist of the server before (its master, a quality level) still reloading after a
   switch is never taken for the next server's video.
 - **Too slow is too slow:** a server whose pieces take longer to get than to play (waiting for the first byte
-  included, and still so without its single slowest piece) would keep stopping to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
+  included, and still so without its single slowest piece, or with two pieces or more late) would keep stopping to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
   playlist that stopped moving (the newest check decides; standing still for less than a piece and a half doesn't
   count yet) ranks low as well, and a playlist whose claimed bitrate is
   far off what its pieces carry is judged by its pieces.
@@ -126,7 +126,10 @@ It fixes the everyday annoyances of phone-to-TV gaming:
 - **Video hidden inside images:** some servers wrap every video piece in a real PNG or WebP image. A few bytes of
   that the TV copes with; a whole image it doesn't. TV Play finds the video inside, the server tester says so
   ("📡 plays through your phone (its video is hidden inside images…)"), and such streams go through the phone from
-  the start, unwrapped.
+  the start, unwrapped. Each TS piece is read whole by the phone, checked packet by packet (its tables and their
+  checksums, the streams it carries, scrambled packets, whether the video starts where a decoder can), cleaned of
+  anything that isn't TS, and sent with its exact size; the first piece's check goes to the log, and if the TV
+  refuses the stream anyway, so does everything it asked the phone for.
 - **Server tests on a slow connection or in the background:** a server whose page didn't react to the click is
   clicked once more; one whose frames are still loading gets up to 20 s instead of 10; and the hidden page keeps
   running at full priority while TV Play is in the background. Out of sight it keeps a TV-sized viewport and acts as
@@ -191,7 +194,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-152 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+158 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

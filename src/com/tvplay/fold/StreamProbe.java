@@ -222,6 +222,13 @@ final class StreamProbe {
         }
 
 
+        /** Pieces that took longer to get than to play (their first byte's wait included). */
+        int latePieces() {
+            int n = 0;
+            for (Sample s : samples) if (s.ok && realtime(s) > 1) n++;
+            return n;
+        }
+
         /** The pieces' download time / play time on average (above 1: it can't keep up). 0 if unknown. */
         double averageRealtime() {
             double sum = 0;
@@ -312,10 +319,11 @@ final class StreamProbe {
         /** The same, going by this test alone. */
         boolean cantKeepUpNow() {
             if (!ok) return false;
-            // Slower than it plays overall, and still so without its single worst piece (one slow answer is a hiccup
-            // a player's buffer rides out; a server that's slow throughout isn't).
+            // Slower than it plays overall, and still so without its single worst piece, or with two pieces or
+            // more late (one slow answer is a hiccup a player's buffer rides out; a server that's slow throughout,
+            // or again and again, isn't).
             double k = keepUpRatio();
-            if (k > 0) return k > 1 && keepUpRatio(true) > 1;
+            if (k > 0) return k > 1 && (keepUpRatio(true) > 1 || latePieces() >= 2);
             if (needMbps > 0 && mbps > 0) return mbps < needMbps;
             return averageRealtime() > 1;
         }

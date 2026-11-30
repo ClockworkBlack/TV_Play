@@ -115,6 +115,19 @@ final class TvRelay {
         return "server said " + s.refusedCode;
     }
 
+    /**
+     * What the TV asked the phone for and got, and what the first video piece held, in a few lines: for the log when
+     * the TV refuses a stream it gets through the phone. Null if no relay ran.
+     */
+    static String whatTheTvGot() {
+        Server s = current;
+        if (s == null) return null;
+        StringBuilder b = new StringBuilder();
+        synchronized (s.asked) { for (String a : s.asked) b.append(b.length() == 0 ? "" : "; ").append(a); }
+        return (b.length() == 0 ? "the TV asked for nothing" : "the TV asked for: " + b)
+                + (s.firstPiece == null ? "" : " · its first video piece: " + s.firstPiece);
+    }
+
     /** "12 MB to the TV, 30 pieces" or null. */
     static String status() {
         Server s = current;
@@ -206,6 +219,8 @@ final class TvRelay {
 
     /** At most this much of a piece is held back while looking for the video inside a disguise. */
     static final int MAX_DISGUISE = 3 * 1024 * 1024;
+    /** A TS piece bigger than this isn't read whole (none is: 10 s of 20 Mbps is 25 MB). */
+    static final int MAX_PIECE = 48 * 1024 * 1024;
 
     // ------------------------------------------------------------------ the server
 
@@ -228,7 +243,15 @@ final class TvRelay {
         volatile long lastRequestAt = System.currentTimeMillis();
         final AtomicLong bytes = new AtomicLong();
         final AtomicInteger pieces = new AtomicInteger(), ids = new AtomicInteger(), complaints = new AtomicInteger();
-        private volatile boolean loggedPlaylist, loggedPiece, loggedStrip;
+        private volatile boolean loggedPlaylist, loggedPiece, loggedStrip, loggedFix;
+        /** The TV's first requests and what it got ("playlist 200 3 KB", "piece #4 200 1833 KB"), for the log. */
+        final java.util.ArrayList<String> asked = new java.util.ArrayList<>();
+        /** What the first video piece held (TsCheck), for the log. */
+        volatile String firstPiece;
+
+        void noteAsked(String what) {
+            synchronized (asked) { if (asked.size() < 16) asked.add(what); else if (asked.size() == 16) asked.add("…"); }
+        }
         private final ThreadPoolExecutor pool = new ThreadPoolExecutor(THREADS, THREADS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(48));
         private final Map<String, String> byUrl = new HashMap<>();
         private final LinkedHashMap<String, Item> byId = new LinkedHashMap<String, Item>(256, 0.75f, true) {
@@ -353,8 +376,18 @@ final class TvRelay {
                 Item e = path.startsWith(prefix) ? entry(path.substring(prefix.length())) : null;
                 if (e == null) { head(out, 404, "Not Found", null, 0, null); return; }
                 boolean body = "GET".equals(method);
-                if (e.kind == PLAYLIST) playlist(e, out, body);
-                else piece(e, out, body, e.kind == RAW ? range : null);
+                String id = path.substring(prefix.length());
+                int dot = id.indexOf('.');
+                if (dot > 0) id = id.substring(0, dot);
+                String what = (e.kind == PLAYLIST ? "playlist" : e.kind == RAW ? "file" : "piece") + " #" + id + ("HEAD".equals(method) ? " (HEAD)" : "")
+                        + (range != null ? " (" + range + ")" : "");
+                try {
+                    String got = e.kind == PLAYLIST ? playlist(e, out, body) : piece(e, out, body, e.kind == RAW ? range : null);
+                    noteAsked(what + " → " + got);
+                } catch (IOException | RuntimeException x) {
+                    noteAsked(what + " → broke off (" + x.getClass().getSimpleName() + ")");
+                    throw x;
+                }
             } catch (IOException | RuntimeException ignored) {
             } finally {
                 try { s.close(); } catch (IOException ignored) {}
@@ -382,7 +415,7 @@ final class TvRelay {
         volatile int refusedCode;
         volatile long refusedAt;
 
-        private void playlist(final Item e, OutputStream out, boolean body) throws IOException {
+        private String playlist(final Item e, OutputStream out, boolean body) throws IOException {
             HttpURLConnection h = open(e, null);
             try {
                 int code = h.getResponseCode();
@@ -390,7 +423,7 @@ final class TvRelay {
                     refusedUpstream(code);
                     complain("the stream's server said " + code + " to the phone for " + TvLog.url(e.url));
                     head(out, 502, "Bad Gateway", null, 0, null);
-                    return;
+                    return "502 (its server said " + code + ")";
                 }
                 byte[] b = readAll(h.getInputStream(), MAX_PLAYLIST);
                 String text = StreamProbe.text(b);
@@ -400,7 +433,7 @@ final class TvRelay {
                 if (!text.startsWith("#EXTM3U")) {
                     complain("not a playlist: " + TvLog.url(e.url));
                     head(out, 502, "Bad Gateway", null, 0, null);
-                    return;
+                    return "502 (not a playlist)";
                 }
                 String finalUrl = h.getURL().toString();
                 String rewritten = rewrite(text, finalUrl, new Namer() {
@@ -413,12 +446,15 @@ final class TvRelay {
                 head(out, 200, "OK", "application/vnd.apple.mpegurl", o.length, "no-cache");
                 if (body) out.write(o);
                 out.flush();
+                int listed = 0;
+                for (String l : rewritten.split("\n")) if (!l.isEmpty() && !l.startsWith("#")) listed++;
+                return "200, " + listed + " listed";
             } finally {
                 h.disconnect();
             }
         }
 
-        private void piece(Item e, OutputStream out, boolean body, String range) throws IOException {
+        private String piece(Item e, OutputStream out, boolean body, String range) throws IOException {
             HttpURLConnection h = open(e, range);
             try {
                 int code = h.getResponseCode();
@@ -426,7 +462,7 @@ final class TvRelay {
                     if (code == 401 || code == 403) refusedUpstream(code);
                     complain("the stream's server said " + code + " to the phone for a piece");
                     head(out, code == 404 ? 404 : 502, code == 404 ? "Not Found" : "Bad Gateway", null, 0, null);
-                    return;
+                    return (code == 404 ? "404" : "502") + " (its server said " + code + ")";
                 }
                 InputStream in = h.getInputStream();
                 long len = h.getContentLengthLong();
@@ -437,8 +473,8 @@ final class TvRelay {
                     if (cr != null) extra.append("Content-Range: ").append(cr).append("\r\n");
                     extra.append("Accept-Ranges: bytes\r\n");
                     head(out, code, code == 206 ? "Partial Content" : "OK", type.isEmpty() ? "application/octet-stream" : type, len, null, extra.toString());
-                    if (body) pipe(in, out, null, 0);
-                    return;
+                    long n = body ? pipe(in, out, null, 0) : 0;
+                    return code + ", " + n / 1024 + " KB";
                 }
                 // Read until it's clear where the video starts: at once for plain video; past the image in front
                 // for a disguised piece (a real PNG can be hundreds of KB).
@@ -469,15 +505,49 @@ final class TvRelay {
                 String f = StreamProbe.sniffFormat(java.util.Arrays.copyOfRange(headBytes, skip, got));
                 String outType = "ts".equals(f) ? "video/mp2t" : "fmp4".equals(f) ? "video/mp4" : "aac".equals(f) ? "audio/aac"
                         : type.startsWith("video/") || type.startsWith("audio/") ? type : "application/octet-stream";
-                head(out, 200, "OK", outType, len > 0 ? len - skip : -1, null);
-                if (!body) return;
-                out.write(headBytes, skip, got - skip);
-                long sent = complete ? got - skip : pipe(in, out, null, got - skip);
+                if (!body) {
+                    head(out, 200, "OK", outType, len > 0 ? len - skip : -1, null);
+                    return "200 (headers only)";
+                }
+                long sent;
+                String note = "";
+                if ("ts".equals(f) && !e.encrypted) {
+                    // A TS piece is read whole before the TV gets it (a few MB, a fraction of a second on the phone's
+                    // Wi-Fi): checked packet by packet, cleaned of anything that isn't TS, and sent with its exact size.
+                    ByteArrayOutputStream all = new ByteArrayOutputStream(len > 0 && len < MAX_PIECE ? (int) len : 4 * 1024 * 1024);
+                    all.write(headBytes, skip, got - skip);
+                    if (!complete) {
+                        int k;
+                        while ((k = in.read(buf)) > 0) {
+                            all.write(buf, 0, k);
+                            if (all.size() > MAX_PIECE) throw new IOException("piece larger than " + MAX_PIECE / 1024 / 1024 + " MB");
+                        }
+                    }
+                    byte[] whole = all.toByteArray();
+                    TsCheck.Report r = TsCheck.inspect(whole, 0, whole.length);
+                    if (firstPiece == null) {
+                        firstPiece = r.summary();
+                        TvLog.i("relay", "first video piece: " + firstPiece + (r.playable() ? "" : " · ⚠ something here may stop the TV's player"));
+                    }
+                    if (r.fixable()) {
+                        whole = TsCheck.clean(whole, 0, whole.length);
+                        note = ", cleaned";
+                        if (!loggedFix) { loggedFix = true; TvLog.i("relay", "a piece had bytes that aren't video (" + r.summary() + "); the phone leaves them out"); }
+                    }
+                    head(out, 200, "OK", outType, whole.length, null);
+                    out.write(whole);
+                    sent = whole.length;
+                } else {
+                    head(out, 200, "OK", outType, len > 0 ? len - skip : -1, null);
+                    out.write(headBytes, skip, got - skip);
+                    sent = complete ? got - skip : pipe(in, out, null, got - skip);
+                }
                 out.flush();
                 bytes.addAndGet(sent);
                 pieces.incrementAndGet();
                 if (!loggedPiece) { loggedPiece = true; TvLog.i("relay", "the TV got its first video piece through the phone (" + (sent / 1024) + " KB)"); }
                 if (pieces.get() % 10 == 1) TvPlayService.update(c);
+                return "200, " + sent / 1024 + " KB" + (skip > 0 ? " (unwrapped)" : "") + note;
             } finally {
                 h.disconnect();
             }

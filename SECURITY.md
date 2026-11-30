@@ -55,6 +55,13 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.16
+
+- The phone relay reads each TS video piece whole into memory (at most 48 MB, never written to disk) to check and
+  clean it before the TV gets it. The log gets what the first piece held (packet counts, stream types, codec
+  profile) and, when the TV refuses a relayed stream, the TV's requests to the relay (kind, short id, status, size):
+  no stream addresses beyond what the log already shortened.
+
 ### Changed in 4.15
 
 - **Test memory** (`TestMemory`): so that testing a page's servers again gives the same answer, a few numbers of

@@ -67,6 +67,17 @@ public class RelayTest {
         return o.toByteArray();
     }
 
+    /** A real PNG, then a real TS piece (tables, H.264 + AAC), then a few bytes that aren't video. */
+    static byte[] realPiece() {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] png = pngThenTs(17000, 0);
+        o.write(png, 0, png.length);
+        byte[] ts = TsCheckTest.piece(true, false, 0, 42);
+        o.write(ts, 0, ts.length);
+        o.write(new byte[]{1, 2, 3, 4, 5, 6, 7}, 0, 7);
+        return o.toByteArray();
+    }
+
     static void chunk(java.io.ByteArrayOutputStream o, String type, byte[] data) {
         int n = data.length;
         o.write(new byte[]{(byte) (n >>> 24), (byte) (n >>> 16), (byte) (n >>> 8), (byte) n}, 0, 4);
@@ -86,7 +97,7 @@ public class RelayTest {
         cdn.createContext("/", ex -> {
             String p = ex.getRequestURI().getPath();
             // Like the servers that refuse the TV: only the website's own player (its Referer) gets the stream.
-            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
+            if (!p.startsWith("/open/") && !p.startsWith("/deep/") && !p.startsWith("/real/") && !"https://player.example/embed/1".equals(ex.getRequestHeaders().getFirst("Referer"))) {
                 refusedNoReferer.incrementAndGet();
                 ex.sendResponseHeaders(403, -1);
                 ex.close();
@@ -99,6 +110,8 @@ public class RelayTest {
                     + "#EXTINF:4,\nhttps://pieces.example/seg8.ts\n").getBytes(StandardCharsets.UTF_8);
             else if (p.equals("/deep/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nbig7.png\n".getBytes(StandardCharsets.UTF_8);
             else if (p.endsWith("/big7.png")) { body = pngThenTs(200000, 40); type = "image/png"; }
+            else if (p.equals("/real/index.m3u8")) body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4,\nr7.png\n#EXTINF:4,\nr8.png\n".getBytes(StandardCharsets.UTF_8);
+            else if (p.startsWith("/real/r")) { body = realPiece(); type = "image/png"; }
             else if (p.endsWith("/seg7.png")) { body = disguisedTs(); type = "image/png"; }
             else if (p.equals("/open/live.json")) { body = "{\"target_duration\":4,\"segments\":[{\"sn\":7,\"cc\":0,\"duration\":4,\"url\":\"low/seg7.png\"}]}".getBytes(StandardCharsets.UTF_8); type = "application/json"; }
             else if (p.equals("/open/low/seg7.png")) { body = disguisedTs(); type = "image/png"; }
@@ -400,5 +413,35 @@ public class RelayTest {
         res.put("Server 2", relayed);
         assertEquals("Server 2", Servers.best(res, java.util.Collections.singletonList("Server 2")));
         assertEquals("Best for the TV now: Server 2 (through your phone)", Servers.title(res, java.util.Collections.singletonList("Server 2")));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void thePiecesTheTvGets_areCheckedAndCleaned_andWhatItAskedForIsLogged() throws Exception {
+        ChromecastTest.FakeTv tv = new ChromecastTest.FakeTv();
+        tv.start();
+        final Chromecast.Session s = Chromecast.cast(app, new Chromecast.Device("Den TV", "127.0.0.1", tv.ss.getLocalPort(), null),
+                base + "/real/index.m3u8", CastMedia.HLS, "CH 1");
+        JSONObject load = tv.next("LOAD");
+        String via = load.getJSONObject("media").getString("contentId");
+        assertTrue(via, TvRelay.isRelay(via));
+        String media = new String((byte[]) get(via, "GET")[1], StandardCharsets.UTF_8);
+        assertTrue(media + " · " + TvLog.text(), media.split("\n").length > 4);
+        String seg = media.split("\n")[4];
+        Object[] r = get(seg, "GET");
+        byte[] piece = (byte[]) r[1];
+        byte[] ts = TsCheckTest.piece(true, false, 0, 42);
+        assertArrayEquals("the image in front and the bytes behind are left out", ts, piece);
+        assertEquals(String.valueOf(ts.length), ((Map<String, String>) r[2]).get("content-length"));
+        String log = TvLog.text();
+        assertTrue(log, log.contains("relay: first video piece: 2 KB, 14 packets, 7 bytes behind · PAT first · PMT ok · streams H.264@257 AAC@258 · H.264 High level 4.2"));
+        assertTrue(log, log.contains("relay: a piece had bytes that aren't video"));
+        for (int k = 0; k < 100 && !TvRelay.whatTheTvGot().contains("piece #"); k++) Thread.sleep(10);
+        String got = TvRelay.whatTheTvGot();
+        assertTrue(got, got.matches("the TV asked for: playlist #\\w+ → 200, 2 listed; piece #\\w+ → 200, 2 KB \\(unwrapped\\), cleaned · its first video piece: 2 KB.*"));
+        // The TV refusing it: what it asked for, and what the first piece held, go to the log.
+        tv.push("web-5", Chromecast.NS_MEDIA, "{\"type\":\"LOAD_FAILED\",\"requestId\":" + load.getInt("requestId") + "}");
+        ChromecastTest.waitFor(() -> s.state.error != null);
+        assertTrue(TvLog.text(), TvLog.text().contains("relay: the TV asked for: playlist"));
+        Chromecast.stop();
     }
 }

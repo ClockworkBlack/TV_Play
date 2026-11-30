@@ -991,4 +991,17 @@ public class QualityTest {
         assertEquals(1, TestMemory.earlier(app, "https://streams.example/game", "Server 2", two).size());
         assertNotNull(TestMemory.best(app, "https://streams.example/game"));
     }
+
+    @Test public void lateAgainAndAgain_cantKeepUp_evenWithItsWorstPieceSetAside() {
+        // Three of five pieces took longer to get than to play; two fast ones pull the total near real time, and
+        // without the slowest it would look fine.
+        StreamProbe.Result r = look(0, 5.8, 6, new double[]{2.3, 6.8, 4.5, 41, 30}, new long[]{1191, 1389, 1000, 100, 100});
+        assertTrue(r.keepUpRatio(true) < 1);
+        assertEquals(3, r.latePieces());
+        assertTrue(r.details(), r.cantKeepUp());
+        // One late piece among quick ones is still a hiccup.
+        StreamProbe.Result once = look(0, 5.8, 6, new double[]{2.3, 30, 35, 41, 30}, new long[]{1191, 100, 100, 100, 100});
+        assertEquals(1, once.latePieces());
+        assertFalse(once.cantKeepUp());
+    }
 }

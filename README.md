@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.6.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.6.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.7.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.7.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -86,12 +86,17 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   (no page Referer; the CORS permission its player needs; an encryption key it can reach), the picture (resolution,
   frame rate, codecs, bitrate, quality levels) and the piece format, and steadiness: several recent pieces timed
   (slowest / average / fastest speed, how much faster than real time), the live playlist checked to keep moving, and a
-  second look later. Ranked: plays on the TV → steady → picture quality → steadiness → quick start, plus what your TV
-  actually did with that stream server before. Every figure goes to the log. **Use** only saves the server for the
+  second look later. Ranked: plays on the TV → keeps up → steady → picture quality → steadiness → quick start, plus
+  what your TV actually did with that stream server before. Every figure goes to the log. **Use** only saves the server for the
   channel; nothing starts playing. **⚡ Test channels' servers…** tests several channels (or all) one after another,
   then **Use best for all**.
 - **Silent while testing:** the hidden page never loads audio or video: pieces are refused by their address and, when
-  the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`).
+  the address doesn't say, by their content (which also finds playlists hidden behind addresses like `/m/<token>`,
+  or dressed up as a script or picture under a video-like path, like `/live/<game>/1234.js`).
+- **Too slow is too slow:** a server that delivers its video slower than it plays (on average) would keep stopping
+  to load, so it ranks below every server that keeps up, through the phone too ("✗ too slow to keep up"). A live
+  playlist that stopped moving (the newest check decides) ranks low as well, and a playlist whose claimed bitrate is
+  far off what its pieces carry is judged by its pieces.
 - **The TV is told the stream's real format** (TS, fMP4 or packed audio); fMP4 streams used to be refused at once.
   If the format can't be read and the TV refuses, it's asked once more without a format, to work it out itself.
 - **📡 Through the phone:** when the TV can't get a stream itself (the server only lets the website's own player in,
@@ -110,7 +115,8 @@ It fixes the everyday annoyances of phone-to-TV gaming:
 - **Channel changes don't misfire:** after a switch the TV may still answer about the previous video (its old player
   id, a cancelled older request, its last error); none of that counts as the new channel failing any more.
 - **Your TV's refusals count per site:** a server the TV refused twice and never played (or the same site's other
-  edge servers) ranks below every server that plays, and a channel change tries another server first.
+  edge servers) ranks below every server that plays, and a channel change tries another server first. Plays through
+  the phone are counted apart: the TV refusing a server by itself doesn't count against it going through the phone.
 - **Server tests run in the background:** start one (a channel tile's ⚡, the 🛰 list, or hold 🛰 on a page) and carry
   on: other apps, other menus, the page itself. TV Play's notification shows the progress and the result (tap it for
   the list; "Stop test" ends it), and so does a yellow line above the channels.
@@ -164,7 +170,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-127 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+134 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

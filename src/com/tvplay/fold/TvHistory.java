@@ -14,6 +14,9 @@ import java.util.Locale;
  * What really happened on your TV, per stream server (host name only) and server family: how often a video from it played, and how
  * often the TV refused it. The server tester counts this in, because nothing predicts the TV better than the TV.
  *
+ * Streams sent through the phone ("Through the phone") are counted apart, for the stream's own server: the TV refusing
+ * a server by itself says nothing about how it plays through the phone, and the other way round.
+ *
  * Kept on the phone with the other Cast settings (at most 80 servers and server families), cleared by "Clear data → Chromecast".
  */
 final class TvHistory {
@@ -21,6 +24,8 @@ final class TvHistory {
 
     static final String PREF = "tv.hist";
     static final int MAX = 80;
+    /** Keys of plays through the phone start with this. */
+    static final String PHONE = "phone:";
 
     static String host(String url) {
         String h = url == null ? null : Uri.parse(url).getHost();
@@ -52,17 +57,22 @@ final class TvHistory {
 
     /**
      * {played, refused, from} for [url]'s server: its own record if it has one (from 0), else its server family's
-     * (from 1).
+     * (from 1). Sent to the TV by itself (not through the phone).
      */
-    static int[] of(Context c, String url) {
+    static int[] of(Context c, String url) { return of(c, url, ""); }
+
+    /** The same, for [url]'s server's streams sent through the phone. */
+    static int[] ofPhone(Context c, String url) { return of(c, url, PHONE); }
+
+    private static int[] of(Context c, String url, String prefix) {
         String h = host(url);
         if (c == null || h == null) return new int[]{0, 0, 0};
         try {
             JSONObject o = load(c);
-            JSONArray a = o.optJSONArray(h);
+            JSONArray a = o.optJSONArray(prefix + h);
             if (a != null && (a.optInt(0) > 0 || a.optInt(1) > 0)) return new int[]{a.optInt(0), a.optInt(1), 0};
             String g = group(h);
-            JSONArray b = g == null ? null : o.optJSONArray(g);
+            JSONArray b = g == null ? null : o.optJSONArray(prefix + g);
             return b == null ? new int[]{0, 0, 0} : new int[]{b.optInt(0), b.optInt(1), 1};
         } catch (RuntimeException e) {
             return new int[]{0, 0, 0};
@@ -76,13 +86,21 @@ final class TvHistory {
     }
 
     private static synchronized void bump(Context c, String url, int which, String why) {
+        String prefix = "";
+        if (TvRelay.isRelay(url)) {
+            // Through the phone: counted for the stream's own server, apart from what the TV did with it by itself.
+            url = TvRelay.original(url);
+            prefix = PHONE;
+        } else if (TvRelay.looksLikeRelay(url)) {
+            return; // a relay address from before: whose stream it was isn't known any more
+        }
         String h = host(url);
-        if (c == null || h == null || TvRelay.isRelay(url)) return; // through the phone: says nothing about the server
+        if (c == null || h == null) return;
         try {
             JSONObject o = load(c);
-            JSONArray a = add(o, h, which);
+            JSONArray a = add(o, prefix + h, which);
             String g = group(h);
-            if (g != null) add(o, g, which);
+            if (g != null) add(o, prefix + g, which);
             while (o.length() > MAX) {
                 String oldest = null;
                 long t = Long.MAX_VALUE;
@@ -95,8 +113,9 @@ final class TvHistory {
                 o.remove(oldest);
             }
             Prefs.sp(c).edit().putString(PREF, o.toString()).apply();
-            JSONArray ga = g == null ? null : o.optJSONArray(g);
-            TvLog.i("tvhistory", h + ": " + (which == 0 ? "played" : "refused" + (why == null ? "" : " (" + why + ")"))
+            JSONArray ga = g == null ? null : o.optJSONArray(prefix + g);
+            TvLog.i("tvhistory", h + (prefix.isEmpty() ? "" : " through the phone") + ": "
+                    + (which == 0 ? "played" : "refused" + (why == null ? "" : " (" + why + ")"))
                     + " · now played " + a.optInt(0) + "×, refused " + a.optInt(1) + "×"
                     + (ga == null ? "" : " · all of " + g.substring(1) + ": played " + ga.optInt(0) + "×, refused " + ga.optInt(1) + "×"));
         } catch (JSONException ignored) {

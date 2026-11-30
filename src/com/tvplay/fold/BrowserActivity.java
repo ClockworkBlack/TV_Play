@@ -1444,15 +1444,19 @@ public class BrowserActivity extends Activity {
             @Override public void found(final CastMedia.Found f, final List<Servers.Server> servers) {
                 showChStatus(head + "Checking the TV can play it…  (tap to stop)");
                 final long gen = ++directGen;
+                final boolean another = untried(servers, tried, srv) != null;
                 new Thread(new Runnable() {
                     @Override public void run() {
                         final String blocked = StreamProbe.tvRefuses(f.url);
                         final int[] hist = TvHistory.of(BrowserActivity.this, f.url);
+                        final int[] phone = TvHistory.ofPhone(BrowserActivity.this, f.url);
                         final java.util.Map<String, String> player = finder.lastStreamHeaders;
                         final boolean knownBad = blocked == null && hist[0] == 0 && hist[1] >= 2;
+                        // Through the phone, too, your TV refused it every time: another server first.
+                        final boolean phoneBad = phone[0] == 0 && phone[1] >= 2 && another;
                         // The TV can't get this server itself: the phone fetches it the way the website does.
                         String viaPhone = null;
-                        if ((blocked != null || knownBad) && TvRelay.enabled(BrowserActivity.this)) {
+                        if ((blocked != null || knownBad) && TvRelay.enabled(BrowserActivity.this) && !phoneBad) {
                             try {
                                 viaPhone = TvRelay.relay(BrowserActivity.this, tv.host, f.url, Chromecast.relayHeaders(BrowserActivity.this, f.url, url, player));
                                 TvLog.i("channel", (srv == null ? "default server" : srv) + ": "
@@ -1475,6 +1479,7 @@ public class BrowserActivity extends Activity {
                                     // make it fail again; try another server first.
                                     refused = "your TV refused " + (hist[2] == 1 ? "this site's servers " : "it ") + hist[1] + "× before";
                                 }
+                                if (refused != null && phoneBad) refused += "; through your phone too, " + phone[1] + "× before";
                                 if (refused == null) { sendToTv(f, url, tv, ch, srv, tried, servers, player); return; }
                                 // This server won't let the TV in: try the next one by itself.
                                 tried.add(srv == null ? "(page default)" : srv);

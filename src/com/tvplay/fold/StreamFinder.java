@@ -311,7 +311,11 @@ final class StreamFinder implements Servers.Page {
                 // hide it behind ".../m/<token>"); audio or video is refused, so nothing can play out loud here.
                 long sw = Servers.switchedAt;
                 if (sw != sniffBudgetAt) { sniffBudgetAt = sw; sniffs.set(0); } // a new server: a new budget
-                int n = StreamSniff.candidate(r) ? sniffs.incrementAndGet() : 0;
+                // Video pieces dressed up as scripts or pictures, from a folder already found to hold video: refused
+                // straight away (one check per folder is enough).
+                boolean candidate = StreamSniff.candidate(r), dressed = candidate && StreamSniff.looksStatic(u);
+                if (dressed && mediaFolders.contains(StreamSniff.folder(u)) && !samePath(u, lastStream)) return gone();
+                int n = candidate ? sniffs.incrementAndGet() : 0;
                 if (n == MAX_SNIFFS + 1) TvLog.i("finder", "content checks used up (" + MAX_SNIFFS + ") for this server; later unnamed requests aren't looked at");
                 if (n > 0 && n <= MAX_SNIFFS) {
                     String[] why = new String[1];
@@ -326,6 +330,7 @@ final class StreamFinder implements Servers.Page {
                     }
                     if (StreamSniff.MEDIA.equals(kind)) {
                         if (silenced.incrementAndGet() <= 3 || Servers.videoish(u)) Servers.noteCheck(u, "is the video itself, not a playlist (kept silent)");
+                        if (dressed) rememberMediaFolder(u);
                         return gone();
                     }
                 }
@@ -350,6 +355,23 @@ final class StreamFinder implements Servers.Page {
 
     /** Checked by content per page load at most (hidden page only). */
     static final int MAX_SNIFFS = 80;
+    /** Folders whose "scripts" or "pictures" turned out to be video pieces (hidden page only; the newest 40). */
+    final java.util.Set<String> mediaFolders = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
+
+    /** [u] is the address [other] (its query aside): a playlist found here, fetched again. */
+    static boolean samePath(Uri u, String other) {
+        if (other == null) return false;
+        Uri o = Uri.parse(other);
+        return u.getHost() != null && u.getHost().equals(o.getHost()) && u.getPath() != null && u.getPath().equals(o.getPath());
+    }
+
+    private void rememberMediaFolder(Uri u) {
+        synchronized (mediaFolders) {
+            mediaFolders.add(StreamSniff.folder(u));
+            java.util.Iterator<String> it = mediaFolders.iterator();
+            while (mediaFolders.size() > 40 && it.hasNext()) { it.next(); it.remove(); }
+        }
+    }
     private volatile long sniffBudgetAt;
     /** The hidden browser's own User-Agent, sent with content checks (the WebView doesn't report it per request). */
     private volatile String userAgent;

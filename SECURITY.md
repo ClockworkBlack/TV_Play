@@ -55,6 +55,15 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.7
+
+- On the hidden page, a request named like a script or picture is checked by its first bytes too when its path looks
+  like video (`/live/`, `/hls/`, `.ts`…) and a script or player fetched it, the same check unnamed requests get: a
+  playlist is found, audio or video is refused (and the rest of that folder without another fetch). On the visible
+  page such requests are only looked at; nothing is blocked there.
+- The TV history keeps plays through the phone apart (keys `phone:<host>`), still host names only, still cleared by
+  "Clear data → Chromecast". An address of a relay that has stopped is never recorded.
+
 ### Changed in 4.6
 
 - The hidden page gets a 1280×720 viewport when no screen shows it, and before each server click a small script on

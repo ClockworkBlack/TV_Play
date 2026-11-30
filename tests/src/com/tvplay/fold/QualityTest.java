@@ -50,6 +50,7 @@ public class QualityTest {
     HttpServer cdn;
     String base;
     final AtomicInteger seq = new AtomicInteger(100);
+    final Map<String, AtomicInteger> fetches = new java.util.concurrent.ConcurrentHashMap<>();
 
     static byte[] ts(int size) {
         byte[] b = new byte[size];
@@ -81,12 +82,18 @@ public class QualityTest {
             String origin = ex.getRequestHeaders().getFirst("Origin");
             if (origin != null && !p.startsWith("/nocors/")) ex.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
             byte[] body;
-            if (p.endsWith("/master.m3u8")) {
+            int n = fetches.computeIfAbsent(p, k -> new AtomicInteger()).incrementAndGet();
+            if (p.startsWith("/claims/") && p.endsWith("/master.m3u8")) {
+                // A playlist that claims far more than its pieces carry (40 Mbps; the pieces: 1.2).
+                body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=40000000,RESOLUTION=1920x1080\nhigh.m3u8\n".getBytes();
+            } else if (p.endsWith("/master.m3u8")) {
                 body = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nlow.m3u8\n"
                         + "#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,FRAME-RATE=59.940,CODECS=\"avc1.64001f,mp4a.40.2\"\nhigh.m3u8\n").getBytes();
             } else if (p.endsWith("high.m3u8") || p.endsWith("low.m3u8") || p.endsWith("media.m3u8")) {
-                // A live playlist that moves on with every fetch (or not, under /stalled/).
-                int s = p.startsWith("/stalled/") ? 100 : seq.incrementAndGet();
+                // A live playlist that moves on with every fetch (or not, under /stalled/; slow to refresh at first
+                // under /late/; moving once, then stopped, under /froze/).
+                int s = p.startsWith("/stalled/") ? 100 : p.startsWith("/late/") ? (n <= 2 ? 100 : 100 + n)
+                        : p.startsWith("/froze/") ? (n == 1 ? 100 : 101) : seq.incrementAndGet();
                 StringBuilder b = new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:" + s + "\n");
                 if (p.startsWith("/cmaf/")) b.append("#EXT-X-MAP:URI=\"init.mp4\"\n");
                 for (int i = 0; i < 4; i++) b.append("#EXTINF:1.0,\n").append(p.startsWith("/cmaf/") ? "seg" : "s").append(s + i).append(p.startsWith("/cmaf/") ? ".m4s" : ".ts").append("\n");
@@ -94,6 +101,11 @@ public class QualityTest {
             } else if (p.endsWith(".m4s") || p.endsWith("init.mp4")) {
                 body = fmp4(120_000);
             } else if (p.endsWith(".ts") || p.startsWith("/sh/access/")) {
+                body = ts(150_000);
+            } else if (p.startsWith("/live/") && p.endsWith("/1234.js")) {
+                // A playlist dressed up as a script, as some sites do; its pieces too.
+                body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg7.js\n".getBytes();
+            } else if (p.startsWith("/live/") && p.matches(".*/seg\\d+\\.js")) {
                 body = ts(150_000);
             } else if (p.startsWith("/m/") || p.startsWith("/api/")) {
                 body = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nhttps://x/a.ts\n".getBytes();
@@ -157,6 +169,74 @@ public class QualityTest {
         assertTrue(stalled.details(), stalled.details().contains("playlist STALLED"));
         assertTrue(stalled.summary().contains("live playlist stalled"));
         assertTrue(moving.score() > stalled.score());
+    }
+
+    @Test public void livePlaylist_theNewestCheckDecides_andAStalledOneRanksLow() throws Exception {
+        // Slow to refresh at first, moving since: alive.
+        StreamProbe.Result late = StreamProbe.measureForTv(base + "/late/media.m3u8", null);
+        assertTrue(late.error, late.ok);
+        assertTrue(late.stalled());
+        StreamProbe.lookAgain(late);
+        assertTrue(late.advancing);
+        assertFalse(late.stalled());
+        assertTrue(late.details(), late.details().contains("playlist moving"));
+        // Moving at first, stopped since: stalled, and for how long is told.
+        StreamProbe.Result froze = StreamProbe.measureForTv(base + "/froze/media.m3u8", null);
+        assertTrue(froze.advancing);
+        Thread.sleep(1100);
+        StreamProbe.lookAgain(froze);
+        assertTrue(froze.stalled());
+        assertTrue(froze.details(), froze.details().contains("playlist STALLED (unchanged for "));
+        assertTrue(froze.summary(), froze.summary().contains("live playlist stalled (no new piece in "));
+        // The TV would play the few pieces listed, then stop: below a server that keeps going, even through the phone.
+        StreamProbe.Result phone = made(false, true, 720, 3, 3);
+        phone.relayOn = true;
+        assertTrue(phone.viaPhone());
+        assertTrue(froze.direct());
+        assertTrue(phone.score() > froze.score());
+        Map<String, StreamProbe.Result> res = new LinkedHashMap<>();
+        res.put("Server 3", froze);
+        assertEquals("Best for the TV now: Server 3 · its live playlist stopped moving",
+                Servers.title(res, java.util.Collections.singletonList("Server 3")));
+    }
+
+    @Test public void tooSlowToKeepUp_ranksBelowAServerThroughThePhoneThatKeepsUp() {
+        // The TV gets it by itself, but it arrives at a twentieth of its bitrate: it would keep stopping.
+        StreamProbe.Result slow = made(true, true, 1080, 8.6, 0.05);
+        StreamProbe.Result phone = made(false, true, 1080, 3.7, 4);
+        phone.relayOn = true;
+        assertTrue(slow.direct());
+        assertTrue(slow.cantKeepUp());
+        assertTrue(phone.viaPhone());
+        assertFalse(phone.cantKeepUp());
+        assertTrue("keeping up through the phone beats stopping all the time", phone.score() > slow.score());
+        assertTrue(slow.summary(), slow.summary().contains("✗ too slow to keep up (it arrives at 0.5 Mbps on average; it needs 8.6)"));
+        String d = slow.details();
+        assertTrue(d, d.contains("slowest 0.05×") && d.contains("✗ can't keep up"));
+        // Slower than it plays at its slowest, but faster on average: it may buffer, it isn't hopeless.
+        StreamProbe.Result shaky = made(true, true, 1080, 4, 0.9);
+        shaky.samples.get(2).mbps = 8;
+        shaky.stats();
+        assertFalse(shaky.cantKeepUp());
+        assertTrue(shaky.steadiness(), shaky.steadiness().contains("may buffer"));
+        // When it's all there is, the title says what to expect.
+        Map<String, StreamProbe.Result> res = new LinkedHashMap<>();
+        res.put("Server 4", slow);
+        assertEquals("Best for the TV now: Server 4 · too slow: expect pauses", Servers.title(res, java.util.Collections.singletonList("Server 4")));
+    }
+
+    @Test public void bitrateClaim_setAsideWhenThePiecesCarryFarLess() {
+        StreamProbe.Result r = StreamProbe.measureForTv(base + "/claims/master.m3u8", null);
+        assertTrue(r.error, r.ok);
+        assertEquals(40.0, r.claimedMbps, 0.001);
+        assertEquals("what the pieces carry: 150 KB a second", 1.2, r.needMbps, 0.01);
+        assertTrue(r.claimSetAside());
+        assertTrue(r.details(), r.details().contains("needs 1.2 Mbps (what its pieces carry; its playlist claims 40.0)"));
+        assertTrue("it keeps up easily with what it really needs", r.steady());
+        // A claim within reason (a playlist names its peak) stays.
+        StreamProbe.Result fair = StreamProbe.measureForTv(base + "/a/master.m3u8", null);
+        assertEquals(3.0, fair.needMbps, 0.001);
+        assertFalse(fair.claimSetAside());
     }
 
     @Test public void ranking_playsOnTv_thenSteady_thenQuality() {
@@ -364,6 +444,50 @@ public class QualityTest {
         assertNull(c.shouldInterceptRequest(f.web, req(base + "/frame", "text/html,application/xhtml+xml")));
         assertNull(c.shouldInterceptRequest(f.web, req(base + "/pic", "image/avif,image/webp")));
         rc.pause().stop().destroy();
+    }
+
+    @Test public void hiddenPage_findsAPlaylistDressedAsAScript_andSilencesPiecesDressedSo() {
+        ActivityController<BrowserActivity> rc = Robolectric.buildActivity(BrowserActivity.class).setup();
+        StreamFinder f = rc.get().finder;
+        f.listServers("https://streams.example/game", s -> {});
+        android.webkit.WebViewClient c = f.web.getWebViewClient();
+        String list = base + "/live/game1080p/1234.js?t=1";
+        assertNull(c.shouldInterceptRequest(f.web, req(list, "*/*")));
+        assertEquals(list, f.lastStream);
+        // Its pieces, dressed up the same way: refused (silence); the next ones from that folder without another check.
+        assertEquals(404, c.shouldInterceptRequest(f.web, req(base + "/live/game1080p/seg7.js", "*/*")).getStatusCode());
+        int checks = f.sniffs.get();
+        assertEquals(404, c.shouldInterceptRequest(f.web, req(base + "/live/game1080p/seg8.js", "*/*")).getStatusCode());
+        assertEquals("no second check for that folder", checks, f.sniffs.get());
+        // The playlist itself, fetched again, still goes through.
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/live/game1080p/1234.js?t=2", "*/*")));
+        // A picture loaded as a picture, or a script off video-like paths, isn't touched.
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/live/game1080p/poster.png", "image/avif,image/webp")));
+        assertNull(c.shouldInterceptRequest(f.web, req(base + "/player.js", "*/*")));
+        rc.pause().stop().destroy();
+    }
+
+    @Test public void visiblePage_findsAPlaylistDressedAsAScript() throws Exception {
+        Intent i = new Intent(app, TvBrowserActivity.class).putExtra(TvBrowserActivity.EXTRA_URL, "https://streams.example/game")
+                .putExtra(TvBrowserActivity.EXTRA_CAST, true).putExtra(TvBrowserActivity.EXTRA_ON_PHONE, true);
+        ActivityController<TvBrowserActivity> bc = Robolectric.buildActivity(TvBrowserActivity.class, i).setup();
+        TvBrowserActivity b = bc.get();
+        WebView web = (WebView) SmokeTest.findType(b.getWindow().getDecorView(), WebView.class);
+        android.webkit.WebViewClient c = web.getWebViewClient();
+        assertNull("this page plays as usual", c.shouldInterceptRequest(web, req(base + "/live/game1080p/1234.js?t=1", "*/*")));
+        ServerTest.until(() -> !b.foundMedia().isEmpty());
+        assertEquals(base + "/live/game1080p/1234.js?t=1", b.bestMedia().url);
+        bc.pause().stop().destroy();
+    }
+
+    @Test public void log_keepsTheEndOfLongAddresses() {
+        String token = new String(new char[200]).replace('\0', 'A');
+        String s = TvLog.url("https://cdn.example/sh/access/" + token + "/seg12.ts?token=SECRET");
+        assertTrue(s, s.startsWith("https://cdn.example/sh/access/AAAA"));
+        assertTrue(s, s.endsWith("AAAA/seg12.ts?…"));
+        assertFalse(s.contains("SECRET"));
+        assertTrue(s, s.length() <= 145);
+        assertEquals("https://cdn.example/live/a.m3u8?…", TvLog.url("https://cdn.example/live/a.m3u8?token=SECRET"));
     }
 
     @Test public void visiblePage_findsAPlaylistWithoutAPlaylistAddress_whenVideoPiecesArrive() throws Exception {

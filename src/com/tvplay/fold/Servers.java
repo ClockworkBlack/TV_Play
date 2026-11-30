@@ -308,10 +308,13 @@ final class Servers {
                         if (t.stopped) { h.post(new Runnable() { @Override public void run() { synchronized (t) { t.measuring--; } } }); return; }
                         h.post(new Runnable() { @Override public void run() { if (!t.stopped) p.phase("measuring " + s.label); } });
                         final StreamProbe.Result r = StreamProbe.measureForTv(url, headers);
-                        int[] hist = TvHistory.of(ctx, url);
+                        int[] hist = TvHistory.of(ctx, url), phone = TvHistory.ofPhone(ctx, url);
                         r.tvPlayed = hist[0];
                         r.tvFailed = hist[1];
                         r.tvFamily = hist[2] == 1;
+                        r.phonePlayed = phone[0];
+                        r.phoneFailed = phone[1];
+                        r.phoneFamily = phone[2] == 1;
                         r.relayOn = TvRelay.enabled(ctx);
                         TvLog.i("tester", s.label + ": " + r.details());
                         h.post(new Runnable() {
@@ -380,7 +383,7 @@ final class Servers {
         });
         StringBuilder rk = new StringBuilder();
         for (String l : ranked) rk.append(rk.length() == 0 ? "" : ", ").append(l).append(" (").append(Math.round(res.get(l).score())).append(")");
-        TvLog.i("tester", "ranking (plays on TV → steady → quality → steadiness → quick start): " + rk);
+        TvLog.i("tester", "ranking (plays on the TV → keeps up → steady → quality → steadiness → quick start): " + rk);
         p.done(res, ranked);
     }
 
@@ -403,7 +406,11 @@ final class Servers {
 
     static String title(Map<String, StreamProbe.Result> res, List<String> ranked) {
         String b = best(res, ranked);
-        if (b != null) return "Best for the TV now: " + b + (res.get(b).direct() ? "" : " (through your phone)");
+        if (b != null) {
+            StreamProbe.Result r = res.get(b);
+            return "Best for the TV now: " + b + (r.direct() ? "" : " (through your phone)")
+                    + (r.cantKeepUp() ? " · too slow: expect pauses" : r.stalled() ? " · its live playlist stopped moving" : "");
+        }
         for (StreamProbe.Result r : res.values()) if (r.ok) return "None plays on the TV (browser only)";
         return "No server played";
     }

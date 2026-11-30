@@ -312,6 +312,40 @@ public class RelayTest {
         assertTrue(r.tvLine(), r.tvLine().startsWith("⚠ video hidden inside images"));
     }
 
+    @Test public void throughThePhone_whatTheTvDidCountsApart() throws Exception {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Referer", "https://player.example/embed/1");
+        String stream = "https://prod-e3.edgecdn.example/hmk/a/index.m3u8";
+        String via = TvRelay.relay(app, "127.0.0.1", stream, headers);
+        assertTrue(TvRelay.looksLikeRelay(via));
+        assertFalse(TvRelay.looksLikeRelay(stream));
+        TvHistory.played(app, via);
+        assertArrayEquals("counted for the stream's own server, through the phone", new int[]{1, 0, 0}, TvHistory.ofPhone(app, stream));
+        assertArrayEquals("the TV by itself: nothing new", new int[]{0, 0, 0}, TvHistory.of(app, stream));
+        assertArrayEquals("and for the same site's other edge servers", new int[]{1, 0, 1}, TvHistory.ofPhone(app, "https://prod-e5.edgecdn.example/hmk/b/index.m3u8"));
+        assertTrue(TvLog.text(), TvLog.text().contains("tvhistory: prod-e3.edgecdn.example through the phone: played"));
+        // An address of a relay that has stopped says nothing about any server.
+        TvRelay.stop();
+        TvHistory.failed(app, via, "LOAD_FAILED");
+        assertFalse(Prefs.sp(app).getString(TvHistory.PREF, "").contains("127.0.0.1"));
+
+        // The tester: what the TV did with the server by itself doesn't count for one that goes through the phone.
+        StreamProbe.Result r = QualityTest.made(true, true, 1080, 8, 3);
+        r.hiddenPieces = true; r.payloadAt = 16582; r.relayOn = true;
+        assertTrue(r.viaPhone());
+        double clean = r.score();
+        r.tvFailed = 1;
+        assertEquals(clean, r.score(), 0.001);
+        assertTrue(r.details(), r.details().contains("sent straight to the TV before: refused 1× (not counted: the phone fixes that)"));
+        // What it did with it through the phone does.
+        r.phonePlayed = 2;
+        assertTrue(r.score() > clean);
+        assertTrue(r.summary(), r.summary().contains("through your phone before: played 2×"));
+        r.phonePlayed = 0; r.phoneFailed = 2;
+        assertTrue(r.score() < clean - 800);
+        assertTrue(r.tvLine(), r.tvLine().startsWith("📡✗ your TV refused this server 2× even through your phone"));
+    }
+
     @Test public void serverTester_ranksPhoneRelayedServersAfterTheOnesTheTvGets() {
         StreamProbe.Result direct = new StreamProbe.Result();
         direct.ok = true; direct.tvOk = true;

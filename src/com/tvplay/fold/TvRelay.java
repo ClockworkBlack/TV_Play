@@ -87,6 +87,11 @@ final class TvRelay {
         return url != null && s != null && url.startsWith(s.base);
     }
 
+    private static final Pattern RELAY_ADDRESS = Pattern.compile("^http://[0-9a-fA-F.:\\[\\]]+:[0-9]+/[0-9a-f]{32}/.*");
+
+    /** True if [url] has the shape of a relay address (this relay's or an earlier one's, now stopped). */
+    static boolean looksLikeRelay(String url) { return url != null && RELAY_ADDRESS.matcher(url).matches(); }
+
     /** The stream address behind a relay address, or null if [url] isn't one. */
     static String original(String url) {
         Server s = current;

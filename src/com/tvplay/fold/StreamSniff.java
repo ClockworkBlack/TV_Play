@@ -33,7 +33,8 @@ final class StreamSniff {
 
     /**
      * Worth checking: a GET from a frame (not the page itself), fetched by a script or the video player (not an image,
-     * a style or a document), with an address that doesn't say what it is.
+     * a style or a document), with an address that doesn't say what it is, or one that says "script" or "picture"
+     * under a video-like path (some sites dress their playlist up so: ".../live/&lt;game&gt;/1234.js").
      */
     static boolean candidate(WebResourceRequest r) {
         if (r.isForMainFrame() || !"GET".equalsIgnoreCase(r.getMethod())) return false;
@@ -46,8 +47,16 @@ final class StreamSniff {
             String a = accept.toLowerCase(Locale.ROOT);
             if (a.contains("text/html") || a.startsWith("image/") || a.contains("text/css")) return false;
         }
-        String path = u.getPath() == null ? "" : u.getPath();
-        return !STATIC.matcher(path).matches();
+        return !looksStatic(u) || Servers.videoish(u);
+    }
+
+    /** An address whose name says script, style, font or picture. */
+    static boolean looksStatic(Uri u) { return STATIC.matcher(u.getPath() == null ? "" : u.getPath()).matches(); }
+
+    /** The folder of [u] (scheme, host and path up to its last "/"), to remember where video pieces come from. */
+    static String folder(Uri u) {
+        String p = u.getPath() == null ? "/" : u.getPath();
+        return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + p.substring(0, p.lastIndexOf('/') + 1);
     }
 
     /**

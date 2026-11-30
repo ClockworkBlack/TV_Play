@@ -797,6 +797,8 @@ public class TvBrowserActivity extends Activity {
 
     private final java.util.ArrayDeque<Object[]> recent = new java.util.ArrayDeque<>();
     private final java.util.Set<String> sniffed = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** Folders whose "scripts" or "pictures" turned out to be video pieces. */
+    private final java.util.Set<String> mediaFolders = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private volatile long lastSegmentSniff;
     private static final java.util.concurrent.ExecutorService SNIFF = java.util.concurrent.Executors.newFixedThreadPool(2);
 
@@ -821,7 +823,12 @@ public class TvBrowserActivity extends Activity {
         }
         if (CastMedia.classify(u) != null || !StreamSniff.candidate(r)) return;
         java.util.Map<String, String> hd = r.getRequestHeaders() == null ? null : new java.util.HashMap<>(r.getRequestHeaders());
-        if (Servers.videoish(u)) { sniff(u.toString(), hd); return; }
+        if (Servers.videoish(u)) {
+            // Video pieces dressed up as scripts or pictures: one check per folder is enough.
+            if (StreamSniff.looksStatic(u) && mediaFolders.contains(StreamSniff.folder(u))) return;
+            sniff(u.toString(), hd);
+            return;
+        }
         synchronized (recent) {
             recent.addLast(new Object[]{u.toString(), hd});
             while (recent.size() > 30) recent.removeFirst();
@@ -834,6 +841,8 @@ public class TvBrowserActivity extends Activity {
             SNIFF.execute(new Runnable() {
                 @Override public void run() {
                     String kind = StreamSniff.kind(url, headers);
+                    Uri su = Uri.parse(url);
+                    if (StreamSniff.MEDIA.equals(kind) && StreamSniff.looksStatic(su)) mediaFolders.add(StreamSniff.folder(su));
                     if (StreamSniff.HLS.equals(kind) || StreamSniff.DASH.equals(kind)) {
                         TvLog.i("browser", "a playlist without a playlist address: " + TvLog.url(url));
                         if (headers != null) lastStreamHeaders = headers;

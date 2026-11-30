@@ -73,8 +73,10 @@ final class TvLog {
         int q = u.indexOf('?');
         int h = u.indexOf('#');
         int cut = q < 0 ? h : h < 0 ? q : Math.min(q, h);
-        String s = cut >= 0 ? u.substring(0, cut) + "?…" : u;
-        return s.length() > 140 ? s.substring(0, 140) + "…" : s;
+        String s = cut >= 0 ? u.substring(0, cut) : u;
+        // A long address keeps its end too (the file name tells what it is: ".../1234.js", ".../seg12.ts").
+        if (s.length() > 140) s = s.substring(0, 104) + "…" + s.substring(s.length() - 35);
+        return cut >= 0 ? s + "?…" : s;
     }
 
     /** Removes anything that looks like a link's query from free text (error messages can contain addresses). */

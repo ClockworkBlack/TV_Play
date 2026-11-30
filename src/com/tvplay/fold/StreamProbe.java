@@ -71,6 +71,8 @@ final class StreamProbe {
         double mbps, minMbps, maxMbps;
         /** What the stream needs, megabits per second (0 if unknown). */
         double needMbps;
+        /** What its playlist says it needs (BANDWIDTH), 0 if it doesn't say; some servers claim far more (or less). */
+        double claimedMbps;
         /** The server answers a request like a Chromecast's (its identity, no page Referer). */
         boolean tvOk;
         /** Why the TV-style request was refused, when only the browser-style one worked. */
@@ -93,6 +95,11 @@ final class StreamProbe {
         int tvPlayed, tvFailed;
         /** The TV history above is the server family's (other edge servers of the same site), not this host's. */
         boolean tvFamily;
+        /** The same, for this server's streams sent to the TV through the phone. */
+        int phonePlayed, phoneFailed;
+        boolean phoneFamily;
+        /** When the live playlist last changed (System.nanoTime); how long it had stood still at the last check, ms. */
+        long changedAt, stillMs;
         /** "Through the phone" is on: a server the TV can't get itself still plays (the phone relays it). */
         boolean relayOn;
         /** Where the video starts inside a disguised piece (0: not disguised, or not found). */
@@ -151,13 +158,72 @@ final class StreamProbe {
             return w;
         }
 
+        /** The pieces' download time / play time on average (above 1: it can't keep up). 0 if unknown. */
+        double averageRealtime() {
+            double sum = 0;
+            int n = 0;
+            for (Sample s : samples) if (s.ok && s.realtime() > 0) { sum += s.realtime(); n++; }
+            return n == 0 ? 0 : sum / n;
+        }
+
         /** Every piece arrived, the slowest still comfortably faster than needed, and a live playlist kept moving. */
         boolean steady() {
             if (!ok || failures() > 0) return false;
             double rt = worstRealtime();
             boolean fastEnough = needMbps > 0 ? minHeadroom() >= 1.5 : rt > 0 ? rt <= 0.67 : slowest() >= 3;
-            return fastEnough && (!live || !refreshChecked || advancing);
+            return fastEnough && !stalled();
         }
+
+        /**
+         * Even on average it arrives slower than it plays: on the TV (or through the phone) it would keep stopping to
+         * load, whatever else is good about it.
+         */
+        boolean cantKeepUp() {
+            if (!ok) return false;
+            if (needMbps > 0 && mbps > 0) return mbps < needMbps;
+            return averageRealtime() > 1;
+        }
+
+        /** A live playlist that stopped moving: the TV plays the few pieces it lists, then stops. */
+        boolean stalled() { return ok && live && refreshChecked && !advancing; }
+
+        /** How long a stalled playlist had stood still when last checked, seconds (0 if unknown). */
+        long stillSeconds() { return stillMs / 1000; }
+
+        /** Notes a check of the live playlist at [at] (System.nanoTime): it [moved] on since the one before, or not. */
+        void noteRefresh(boolean moved, long at) {
+            refreshChecked = true;
+            advancing = moved;
+            if (moved || changedAt == 0) changedAt = at;
+            stillMs = moved ? 0 : (at - changedAt) / 1_000_000;
+        }
+
+        /** The bitrate the pieces really carry: their full size over their play time, the largest seen; 0 if unknown. */
+        double piecesMbps() {
+            double m = 0;
+            for (Sample s : samples) {
+                if (!s.ok || s.segSeconds <= 0) continue;
+                long size = s.complete ? s.bytes : s.length;
+                if (size > 0) m = Math.max(m, size * 8 / 1e6 / s.segSeconds);
+            }
+            return m;
+        }
+
+        /**
+         * What the stream needs: what its playlist claims, unless its pieces carry far less or far more (some servers
+         * claim five times their real bitrate); then what the pieces carry.
+         */
+        void settleNeed() {
+            double real = piecesMbps();
+            if (claimedMbps > 0 && (real <= 0 || claimedMbps <= real * CLAIM_OFF_BY && claimedMbps * CLAIM_OFF_BY >= real)) needMbps = claimedMbps;
+            else if (real > 0) needMbps = real;
+        }
+
+        /** A playlist's claimed bitrate is set aside when the pieces carry this many times less (or more). */
+        static final double CLAIM_OFF_BY = 3;
+
+        /** True if the playlist's claim was set aside for what the pieces carry. */
+        boolean claimSetAside() { return claimedMbps > 0 && needMbps > 0 && Math.abs(needMbps - claimedMbps) > 0.05; }
 
         boolean drm() { return encryption != null && !encryption.equals("NONE") && !encryption.equals("AES-128"); }
 
@@ -188,14 +254,15 @@ final class StreamProbe {
             double margin = needMbps > 0 ? minHeadroom() : worstRealtime() > 0 ? 1 / worstRealtime() : slowest() / 3;
             double c = Math.min(margin / 3.0, 1.0) * 60;            // 3x faster than needed, even at its slowest: full marks
             c += (1 - Math.min(variation(), 1.0)) * 25;              // even speeds
-            if (!live || !refreshChecked || advancing) c += 15;      // a live stream that keeps going
+            if (!stalled()) c += 15;                                 // a live stream that keeps going
             c -= failures() * 20;
             return (int) Math.max(0, Math.min(100, Math.round(c)));
         }
 
         /**
-         * Higher is better. Plays on the TV comes first, then a steady stream, then picture quality, then steadiness,
-         * then a quick start; what this TV did with the stream's server before counts too.
+         * Higher is better. Plays on the TV comes first (by itself, then through the phone), then keeping up with the
+         * video, a steady stream, picture quality, steadiness, then a quick start. What this TV did with the stream's
+         * server before counts too; for one going through the phone, what it did with it through the phone.
          */
         double score() {
             if (!ok) return -1;
@@ -204,15 +271,33 @@ final class StreamProbe {
             else if (viaPhone()) s += 600;                      // plays through the phone: after the ones the TV gets itself
             if (direct() && (!corsChecked || corsOk)) s += 400;
             if (keyError != null || drm()) s -= 600;
+            if (cantKeepUp()) s -= 900;                         // it would keep stopping to load: below all that keep up
+            if (stalled()) s -= 700;                            // the TV plays the pieces listed, then stops
             if (steady()) s += 300;
             s += qualityPoints();
             s += consistency();
             s -= Math.min(startMs, 10000) / 1000.0 * 5;
-            s += Math.min(tvPlayed, 3) * 60;
-            if (tvPlayed == 0 && tvFailed >= 2) s -= relayOn ? 500 : 900; // your TV keeps refusing it (the phone can still relay it)
-            else if (tvFailed > tvPlayed) s -= 500; else s -= tvFailed * 40;
+            if (viaPhone()) {
+                // The TV's own tries failed for the very reason the phone fixes: only its tries through the phone count.
+                s += history(phonePlayed, phoneFailed, false);
+            } else {
+                s += history(tvPlayed, tvFailed, relayOn);    // your TV keeps refusing it: the phone can still relay it
+                if (relayOn && tvPlayed == 0 && tvFailed >= 2) s += history(phonePlayed, phoneFailed, false);
+            }
+            return Math.max(0, s); // anything that played at all stays above what didn't (-1)
+        }
+
+        /** What earlier tries add: up to +180 for plays; down to -900 for refusals (-500 if the phone can relay it). */
+        private static double history(int played, int failed, boolean relayable) {
+            double s = Math.min(played, 3) * 60;
+            if (played == 0 && failed >= 2) s -= relayable ? 500 : 900;
+            else if (failed > played) s -= 500;
+            else s -= failed * 40;
             return s;
         }
+
+        /** The phone relayed this server's streams before, and the TV refused every one at least twice. */
+        boolean phoneRefused() { return phonePlayed == 0 && phoneFailed >= 2; }
 
         /** "720p60", "1080p", or "~3.4 Mbps" when the resolution isn't given. */
         String quality() {
@@ -222,6 +307,7 @@ final class StreamProbe {
         }
 
         String tvLine() {
+            if (viaPhone() && phoneRefused()) return "📡✗ your TV refused this server " + phoneFailed + "× even through your phone";
             if (hiddenPieces && viaPhone()) return "📡 plays through your phone (its video is hidden inside images; the phone unwraps it)";
             if (hiddenPieces) return "⚠ video hidden inside images: the TV can't read it" + (relayOn ? " (and the phone couldn't find the video in them)" : "");
             if (!tvOk && relayOn) return "📡 plays through your phone (the server refuses the TV" + (tvError == null ? "" : ": " + tvError) + ")";
@@ -229,22 +315,29 @@ final class StreamProbe {
             if (keyError != null) return "⚠ the TV can't get its key (" + keyError + ")";
             if (drm()) return "⚠ protected (" + encryption + "): won't play on the TV";
             if (corsChecked && !corsOk) return "📺? may not play on the TV (its player isn't allowed: CORS " + cors + ")";
-            if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)" + (relayOn ? "; 📡 goes through your phone" : "");
+            if (tvPlayed == 0 && tvFailed >= 2) return "📺✗ your TV refused this server " + tvFailed + "× (never played)"
+                    + (!relayOn ? "" : phoneRefused() ? "; through your phone too (" + phoneFailed + "×)" : "; 📡 goes through your phone");
             return "📺 plays on the TV";
         }
 
         String steadiness() {
+            if (cantKeepUp()) {
+                if (needMbps > 0) return String.format(Locale.US, "✗ too slow to keep up (it arrives at %.1f Mbps on average; it needs %.1f)", mbps, needMbps);
+                return String.format(Locale.US, "✗ too slow to keep up (a piece takes %.0f%% of its play time to arrive, on average)", averageRealtime() * 100);
+            }
             if (needMbps > 0) {
                 double h = minHeadroom();
-                String verdict = h >= 1.5 ? "✓ smooth" : h >= 1.0 ? "· may buffer" : "✗ too slow";
-                return (steady() ? "steady " : failures() > 0 ? "unsteady " : "") + verdict
-                        + String.format(Locale.US, " (slowest piece %.1f× what it needs)", h);
+                String verdict = h >= 1.5 ? "✓ smooth" : "· may buffer";
+                return (steady() ? "steady " : failures() > 0 ? "unsteady " : "") + verdict + " (slowest piece " + times(h) + " what it needs)";
             }
             double rt = worstRealtime();
-            if (rt > 0) return (steady() ? "steady ✓ smooth" : rt <= 1 ? "· may buffer" : "✗ too slow")
+            if (rt > 0) return (steady() ? "steady ✓ smooth" : "· may buffer")
                     + String.format(Locale.US, " (slowest piece in %.0f%% of its play time)", rt * 100);
             return steady() ? "steady" : failures() > 0 ? "unsteady" : "";
         }
+
+        /** "1.3×", or "0.04×" for tiny ratios (so they don't read as zero). */
+        static String times(double h) { return String.format(Locale.US, h > 0 && h < 0.1 ? "%.2f×" : "%.1f×", h); }
 
         /** For the results list: what matters, in a few lines. */
         String summary() {
@@ -257,14 +350,26 @@ final class StreamProbe {
             b.append(String.format(Locale.US, "\nstarts in %.1f s · %.1f Mbps", startMs / 1000.0, mbps));
             if (okSamples() > 1) b.append(String.format(Locale.US, " (%.0f–%.0f)", slowest(), maxMbps));
             if (needMbps > 0 && height <= 0) b.append(String.format(Locale.US, " for a %.1f Mbps stream", needMbps));
-            if (live && refreshChecked && !advancing) b.append(" · ⚠ live playlist stalled");
-            if (tvPlayed > 0 || tvFailed > 0) b.append(" · on your TV before: ").append(history());
+            if (stalled()) b.append(" · ⚠ live playlist stalled").append(stillSeconds() > 0 ? " (no new piece in " + stillSeconds() + " s)" : "");
+            if (viaPhone()) {
+                if (phonePlayed > 0 || phoneFailed > 0) b.append(" · through your phone before: ").append(phoneHistory());
+            } else {
+                if (tvPlayed > 0 || tvFailed > 0) b.append(" · on your TV before: ").append(history());
+                if (phoneCounts()) b.append(" · through your phone before: ").append(phoneHistory());
+            }
             return b.toString();
         }
 
-        String history() {
-            return (tvPlayed > 0 ? "played " + tvPlayed + "×" : "") + (tvPlayed > 0 && tvFailed > 0 ? ", " : "")
-                    + (tvFailed > 0 ? "refused " + tvFailed + "×" : "") + (tvFamily ? " (same site's servers)" : "");
+        String history() { return counts(tvPlayed, tvFailed, tvFamily); }
+
+        String phoneHistory() { return counts(phonePlayed, phoneFailed, phoneFamily); }
+
+        /** A server the TV keeps refusing by itself goes through the phone: then its tries there count (and show). */
+        private boolean phoneCounts() { return relayOn && tvPlayed == 0 && tvFailed >= 2 && (phonePlayed > 0 || phoneFailed > 0); }
+
+        static String counts(int played, int failed, boolean family) {
+            return (played > 0 ? "played " + played + "×" : "") + (played > 0 && failed > 0 ? ", " : "")
+                    + (failed > 0 ? "refused " + failed + "×" : "") + (family ? " (same site's servers)" : "");
         }
 
         /** Everything measured, for the log. */
@@ -281,7 +386,8 @@ final class StreamProbe {
             if (encryption != null) b.append(" · ").append(encryption).append(keyError == null ? " key ok" : " key: " + keyError);
             if (live) {
                 b.append(String.format(Locale.US, " · live, %.0f s pieces", targetDuration));
-                if (refreshChecked) b.append(advancing ? ", playlist moving" : ", playlist STALLED");
+                if (refreshChecked) b.append(advancing ? ", playlist moving" : ", playlist STALLED")
+                        .append(!advancing && stillSeconds() > 0 ? " (unchanged for " + stillSeconds() + " s)" : "");
             } else if (format != null && !format.equals("mp4") && !format.equals("webm")) {
                 b.append(" · on demand");
             }
@@ -292,10 +398,21 @@ final class StreamProbe {
             for (Sample s : samples) if (s.ok) ttfbMax = Math.max(ttfbMax, s.ttfbMs);
             b.append(" · first byte ≤").append(ttfbMax).append(" ms");
             if (failures() > 0) b.append(" · ").append(failures()).append(" piece").append(failures() == 1 ? "" : "s").append(" failed");
-            if (needMbps > 0) b.append(String.format(Locale.US, " · needs %.1f Mbps, slowest %.1f×", needMbps, minHeadroom()));
+            if (needMbps > 0) {
+                b.append(String.format(Locale.US, " · needs %.1f Mbps", needMbps));
+                if (claimSetAside()) b.append(String.format(Locale.US, " (what its pieces carry; its playlist claims %.1f)", claimedMbps));
+                b.append(", slowest ").append(times(minHeadroom()));
+            }
             if (worstRealtime() > 0) b.append(String.format(Locale.US, " · worst piece %.0f%% of play time", worstRealtime() * 100));
+            if (cantKeepUp()) b.append(" · ✗ can't keep up");
             b.append(steady() ? " · steady" : " · not steady");
-            if (tvPlayed > 0 || tvFailed > 0) b.append(" · TV before: ").append(history());
+            if (viaPhone()) {
+                if (phonePlayed > 0 || phoneFailed > 0) b.append(" · through the phone before: ").append(phoneHistory());
+                if (tvPlayed > 0 || tvFailed > 0) b.append(" · sent straight to the TV before: ").append(history()).append(" (not counted: the phone fixes that)");
+            } else {
+                if (tvPlayed > 0 || tvFailed > 0) b.append(" · TV before: ").append(history());
+                if (phoneCounts()) b.append(" · through the phone before: ").append(phoneHistory());
+            }
             b.append(String.format(Locale.US, " · quality %d, steadiness %d, score %.0f", qualityPoints(), consistency(), score()));
             return b.toString();
         }
@@ -378,7 +495,8 @@ final class StreamProbe {
                 if (!vs.isEmpty()) {
                     Variant v = best(vs);
                     r.variants = vs.size();
-                    r.needMbps = v.bandwidth / 1e6;
+                    r.claimedMbps = v.bandwidth / 1e6;
+                    r.needMbps = r.claimedMbps;
                     r.width = v.width;
                     r.height = v.height;
                     r.fps = v.fps;
@@ -391,6 +509,7 @@ final class StreamProbe {
                 r.mediaUrl = mediaUrl;
                 Media m = media(text, mediaUrl);
                 long mediaAt = System.nanoTime();
+                r.changedAt = mediaAt;
                 if (m.segments.isEmpty()) throw new IOException("empty playlist");
                 r.live = !m.ended;
                 r.targetDuration = m.targetDuration;
@@ -421,13 +540,8 @@ final class StreamProbe {
                     throw new IOException(first == null || first.error == null ? "no video data" : first.error);
                 }
                 r.stats();
-                // A piece cut short doesn't tell the bitrate by itself; its full size (from the server) and play time do.
-                if (r.needMbps <= 0) {
-                    for (Sample s : r.samples) {
-                        long size = s.complete ? s.bytes : s.length;
-                        if (s.ok && size > 0 && s.segSeconds > 0) { r.needMbps = size * 8 / 1e6 / s.segSeconds; break; }
-                    }
-                }
+                // What the pieces really carry (a piece cut short: its full size from the server) checks the playlist's claim.
+                r.settleNeed();
                 if (r.live) refresh(r, mediaAt);
                 r.ok = true;
             } else if (text.contains("<MPD")) {
@@ -467,8 +581,9 @@ final class StreamProbe {
             if (r.live && r.lastSequence >= 0) {
                 String last = m.segments.get(m.segments.size() - 1).url;
                 boolean moved = m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri);
-                r.advancing = r.refreshChecked ? r.advancing && moved : moved;
-                r.refreshChecked = true;
+                // The newest check decides: a playlist slow to refresh at first that moved since is alive; one that
+                // hasn't changed since the last check has stalled.
+                r.noteRefresh(moved, t0);
                 r.lastSequence = m.mediaSequence;
                 r.lastUri = last;
             }
@@ -478,6 +593,7 @@ final class StreamProbe {
             }
             r.looks++;
             r.stats();
+            r.settleNeed();
         } catch (IOException | RuntimeException e) {
             Sample bad = new Sample();
             bad.error = "second look: " + why(e);
@@ -497,8 +613,7 @@ final class StreamProbe {
             Media m = media(text(f.body), r.mediaUrl);
             if (m.segments.isEmpty()) return;
             String last = m.segments.get(m.segments.size() - 1).url;
-            r.refreshChecked = true;
-            r.advancing = m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri);
+            r.noteRefresh(m.mediaSequence > r.lastSequence || r.lastUri != null && !last.equals(r.lastUri), System.nanoTime());
             r.lastSequence = m.mediaSequence;
             r.lastUri = last;
         } catch (IOException | RuntimeException | InterruptedException ignored) {

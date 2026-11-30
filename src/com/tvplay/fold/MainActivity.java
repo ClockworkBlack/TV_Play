@@ -49,7 +49,7 @@ public class MainActivity extends Activity {
     private boolean onTv;
     private int builtWidthDp = -1;
     private LinearLayout content, sessionBox, statusBox, warnBox, gamesBox, libraryBox, appsBox, toolsBox;
-    private TextView playButton, footer;
+    private TextView playButton, footer, stopAllButton;
 
     private AudioDeviceInfo route;
     private boolean routeKnown, probing;
@@ -116,6 +116,16 @@ public class MainActivity extends Activity {
             refresh();
         }
     };
+
+    private void renderStopAll() {
+        Chromecast.Session s = Chromecast.session();
+        boolean live = s != null && !s.isClosed();
+        Chromecast.Device last = Chromecast.lastDevice(this);
+        stopAllButton.setVisibility(live || last != null ? View.VISIBLE : View.GONE);
+        String tv = live ? s.device.name : last != null ? last.name : "";
+        stopAllButton.setText(live ? "⏹  Stop all casting on " + tv + (s.youtube() ? " (YouTube)" : "")
+                : "⏹  Stop all casting" + (tv.isEmpty() ? "" : " on " + tv));
+    }
 
     private void stopChromecast() {
         Chromecast.stopAnywhere(this, new Chromecast.StopResult() {
@@ -278,6 +288,14 @@ public class MainActivity extends Activity {
         web.setTag("browser");
         content.addView(web, Ui.matchWrap(this, 10));
 
+        // One button that ends every cast: YouTube, page videos, anything casting on the TV. Shown while something is
+        // casting, or once you've cast to a TV (a cast can outlive TV Play: the TV plays it by itself).
+        stopAllButton = Ui.button(this, "⏹  Stop all casting", Ui.DANGER, new View.OnClickListener() {
+            @Override public void onClick(View v) { stopChromecast(); }
+        });
+        stopAllButton.setTag("cast:stopall");
+        content.addView(stopAllButton, Ui.matchWrap(this, 10));
+
         warnBox = Ui.vbox(this);
         content.addView(warnBox, Ui.matchWrap(this, 0));
 
@@ -350,6 +368,7 @@ public class MainActivity extends Activity {
         renderSession();
         renderStatus(tv, hdmi, pads, wiredDs);
         renderPlayButton();
+        renderStopAll();
         renderWarnings(tv, padAudio, usbOff, wiredDs);
         renderGames();
         renderLibrary();
@@ -1031,7 +1050,7 @@ public class MainActivity extends Activity {
         grid(toolsBox, t, onTv ? 3 : 2);
     }
 
-    static final String CAST_DEX = "📺  Wireless DeX (TV gets its own screen)", CAST_STOP = "⏹  Stop Chromecast",
+    static final String CAST_DEX = "📺  Wireless DeX (TV gets its own screen)", CAST_STOP = "⏹  Stop all casting (YouTube too)",
             CAST_HOME = "🏠  Find the TV in Google Home";
 
     /** Everything about casting in one list; the Chromecast items only once a Chromecast TV has been used. */

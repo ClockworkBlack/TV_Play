@@ -273,20 +273,37 @@ final class Chromecast {
     interface StopResult { void done(int result, String tvName); }
 
     /**
-     * Ends the Chromecast video, whatever state TV Play is in: the current cast if there is one,
-     * otherwise whatever TV Play left playing on the last-used TV (e.g. after the phone closed the app).
-     * Only stops TV Play's video player, never another app the TV is running.
+     * "Stop all casting": ends every cast, whatever state TV Play is in. The current cast if there is one (a Chromecast
+     * TV runs one cast app at a time, so that clears that TV); and on the last-used TV, whatever is casting there:
+     * YouTube, TV Play's video player (e.g. left playing after the phone closed the app) or another phone's cast.
+     * The TV's own idle screen is left alone. Every Stop button in TV Play uses this.
      */
     static void stopAnywhere(final Context c, final StopResult cb) {
         final Handler main = new Handler(Looper.getMainLooper());
         Session s = session;
+        Device last = lastDevice(c);
         if (s != null && !s.closed) {
             final String name = s.device.name;
             s.close(true);
-            if (cb != null) main.post(new Runnable() { @Override public void run() { cb.done(STOPPED, name); } });
+            boolean otherTv = last != null && !last.host.equals(s.device.host);
+            if (!otherTv) {
+                if (cb != null) main.post(new Runnable() { @Override public void run() { cb.done(STOPPED, name); } });
+                return;
+            }
+            // Also the last-used TV, if that's a different one: something may still be playing there.
+            final Device d2 = last;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    stopRemote(d2);
+                    if (cb != null) main.post(new Runnable() { @Override public void run() { cb.done(STOPPED, name); } });
+                    main.post(new Runnable() { @Override public void run() { TvPlayService.update(c); } });
+                }
+            }, "tvplay-cast-stop");
+            t.setDaemon(true);
+            t.start();
             return;
         }
-        final Device d = lastDevice(c);
+        final Device d = last;
         if (d == null) {
             if (cb != null) main.post(new Runnable() { @Override public void run() { cb.done(NOTHING_PLAYING, ""); } });
             return;
@@ -332,15 +349,16 @@ final class Chromecast {
                 if (!"RECEIVER_STATUS".equals(j.optString("type"))) continue;
                 JSONObject st = j.optJSONObject("status");
                 JSONArray apps = st == null ? null : st.optJSONArray("applications");
-                for (int i = 0; apps != null && i < apps.length(); i++) {
+                int stopped = 0;
+                for (int i = 0; apps != null && i < apps.length() && i < 8; i++) {
                     JSONObject a = apps.optJSONObject(i);
-                    if (a != null && MEDIA_APP.equals(a.optString("appId"))) {
-                        write(o, new Message("sender-0", "receiver-0", NS_RECV, stopJson(a.optString("sessionId"), 2)));
-                        try { Thread.sleep(300); } catch (InterruptedException ignored) {}
-                        return STOPPED;
-                    }
+                    if (!castToStop(a)) continue;
+                    write(o, new Message("sender-0", "receiver-0", NS_RECV, stopJson(a.optString("sessionId"), 2 + stopped)));
+                    stopped++;
                 }
-                return NOTHING_PLAYING;
+                if (stopped == 0) return NOTHING_PLAYING;
+                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+                return STOPPED;
             }
             return UNREACHABLE;
         } catch (IOException | RuntimeException e) {
@@ -349,6 +367,12 @@ final class Chromecast {
             if (deadline != null) deadline.interrupt();
             if (s != null) try { s.close(); } catch (IOException ignored) {}
         }
+    }
+
+    /** An app the TV reports running that "Stop all casting" ends: any cast (YouTube, TV Play, others), not the idle screen. */
+    static boolean castToStop(JSONObject a) {
+        return a != null && !a.optBoolean("isIdleScreen", false) && !a.optString("sessionId").isEmpty()
+                && !a.optString("appId").isEmpty();
     }
 
     /** The TV's session id is the TV's data: quoted as JSON, never pasted into the message. */
@@ -395,7 +419,7 @@ final class Chromecast {
     static String stopText(int r, String tv) {
         switch (r) {
             case STOPPED: return "Chromecast stopped on " + tv + ".";
-            case NOTHING_PLAYING: return tv.isEmpty() ? "Nothing is casting." : "Nothing from TV Play is playing on " + tv + ".";
+            case NOTHING_PLAYING: return tv.isEmpty() ? "Nothing is casting." : "Nothing is casting on " + tv + ".";
             default: return "Couldn't reach " + tv + " to stop it. Is the phone on the same Wi-Fi? You can also press Back or Home on the TV remote.";
         }
     }

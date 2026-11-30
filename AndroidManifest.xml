@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tvplay.fold"
-    android:versionCode="51"
-    android:versionName="4.20">
+    android:versionCode="52"
+    android:versionName="4.21">
 
     <!-- Rumble test for the controller. -->
     <uses-permission android:name="android.permission.VIBRATE" />

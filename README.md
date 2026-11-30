@@ -27,7 +27,9 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   blocking that learns, and saved pages. **🔗 Copy link** copies the page you're on (hold it to share); **📋 Paste link**
   opens a link you copied.
 - **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
-  the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
+  the phone is free. **⏹ Stop all casting** on the main screen ends every cast on the TV in one tap: YouTube, page
+  videos, even a cast another phone started, and one TV Play left playing after it was closed (the TV's idle screen is
+  left alone). The same Stop is in the notification, the browser remote and the "Stop casting" home-screen shortcut.
   **Switching is one tap:** after you cast, the page stays open on the phone (muted). Pick another server or video
   on it and the blue bar says **Switch <TV> to this video**; tap it and the same TV plays the new one (no TV chooser).
   **☰ videos** lists everything the page loaded, newest first, with the one on the TV marked, plus **Send to a
@@ -205,7 +207,7 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-165 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+166 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
 the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.

@@ -619,7 +619,7 @@ public class BrowserActivity extends Activity {
         LinearLayout r2 = Ui.hbox(this);
         castVolDown = ccButton(r2, "🔉 Vol −", new Runnable() { @Override public void run() { vol(-0.05); } }, true);
         castVolUp = ccButton(r2, "🔊 Vol +", new Runnable() { @Override public void run() { vol(0.05); } }, false);
-        TextView stop = ccButton(r2, "⏹ Stop casting", new Runnable() {
+        TextView stop = ccButton(r2, "⏹ Stop all", new Runnable() {
             @Override public void run() {
                 Chromecast.stopAnywhere(BrowserActivity.this, new Chromecast.StopResult() {
                     @Override public void done(int r, String tv) { Ui.toast(BrowserActivity.this, Chromecast.stopText(r, tv)); updateCast(); }

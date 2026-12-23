@@ -55,6 +55,17 @@ Result key: ✅ meets the control · ➖ not applicable · ⚠️ meets it with 
 - Built APK, checked with `aapt2 dump` and `apksigner verify --verbose`: only the launcher screen exported, not
   debuggable, not test-only, cleartext off, backups off, v3 signature.
 
+### Changed in 4.21
+
+- **Smart TVs over DLNA / DIAL** speak plain HTTP on the local network. `network_security_config.xml` still refuses
+  cleartext everywhere; **TvHttp** talks to TVs over its own socket and only to literal local-network addresses, follows
+  no redirects, and limits answers to 512 KB and a total time.
+- **What a TV announces is untrusted:** its description and control addresses must be on the very device that answered, or
+  they're ignored; at most 64 are read; names are cut to one line; its XML is read as text (no entities or DTDs).
+- **Trade-off:** like Chromecast's, these protocols can't prove a TV's identity, and the video travels unencrypted between
+  phone and TV on your Wi-Fi. The TV gets a phone address with a random 128-bit path that answers only that TV, never the
+  website's address, and the neutral name "TV Play".
+
 ### Changed in 4.20
 
 - **PngVideo** decodes PNG pieces in memory (zlib via `java.util.zip.Inflater`, row filters undone) to get the video

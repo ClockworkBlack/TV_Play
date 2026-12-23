@@ -80,7 +80,7 @@ public class BrowserActivity extends Activity {
         if (targetRow == null) return;
         String t = Prefs.channelTarget(this);
         Chromecast.Device d = Prefs.channelTv(this);
-        targetRow.setText("Channels play on: " + ("cc".equals(t) && d != null ? "📡 Chromecast · " + d.name
+        targetRow.setText("Channels play on: " + ("cc".equals(t) && d != null ? "📡 " + (d.cast() ? "Chromecast · " : "") + d.name
                 : "screen".equals(t) ? "🖥 TV screen (cable, Wireless DeX or Miracast)" : "ask each time") + "  ›");
     }
 
@@ -91,7 +91,7 @@ public class BrowserActivity extends Activity {
     void chooseTarget(final Runnable then) {
         Chromecast.Device d = Prefs.channelTv(this);
         String[] items = {
-                "📡  Chromecast TV…" + (d != null ? " (now: " + d.name + ")" : ""),
+                "📡  Smart TV or Chromecast on the Wi-Fi…" + (d != null ? " (now: " + d.name + ")" : ""),
                 "🖥  TV screen: cable, Wireless DeX or Miracast",
                 "❔  Ask each time"};
         Ui.show(Ui.dialog(this).setTitle("Channels play on")
@@ -137,6 +137,7 @@ public class BrowserActivity extends Activity {
     private TextView desktopBtn, adBtn, adInfo, blockedBtn;
     private String lastTitle = "";
     private LinearLayout castBox;
+    private final List<View> castOnly = new ArrayList<>();
     private TextView castStatus, castPause, castVolDown, castVolUp, castGuard, castRelay;
     private final Chromecast.Listener castListener = new Chromecast.Listener() {
         @Override public void changed(Chromecast.State s) { updateCast(); }
@@ -281,12 +282,12 @@ public class BrowserActivity extends Activity {
         find.setTag("ch:find");
         box.addView(find, Ui.matchWrap(this, 8));
 
-        TextView cc = Ui.button(this, "📡  Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
+        TextView cc = Ui.button(this, "📡  Smart TV or Chromecast: play the video on the TV", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { chromecast(); }
         });
         cc.setTag("cc:go");
         box.addView(cc, Ui.matchWrap(this, 10));
-        TextView ccSub = Ui.text(this, "For TVs with Chromecast built in, no cable needed. The TV plays the video by itself, so your phone is free (even locked).", 12, Ui.DIM, false);
+        TextView ccSub = Ui.text(this, "No cable needed. Chromecast TVs play the video by themselves; other smart TVs (Samsung, LG, Sony…, also older ones) get it through your phone, so keep it on the Wi-Fi. Either way your phone is free, even locked.", 12, Ui.DIM, false);
         ccSub.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), 0);
         box.addView(ccSub);
         TextView yt = Ui.button(this, "▶  YouTube: pick videos for the TV", Ui.NORMAL, new View.OnClickListener() {
@@ -657,11 +658,14 @@ public class BrowserActivity extends Activity {
                 + "Other phones can still see that something is casting (shown as “TV Play”). To hide your casts from them too, turn off “Let others control your cast media” for this TV in Google Home (button below).", 12, Ui.SUB, false);
         tvTip.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), 0);
         castBox.addView(tvTip);
+        castOnly.add(castGuard);
+        castOnly.add(tvTip);
         TextView gh = Ui.button(this, "🏠  Hide casts from other phones (Google Home)", Ui.NORMAL, new View.OnClickListener() {
             @Override public void onClick(View v) { GoogleHome.show(BrowserActivity.this); }
         });
         gh.setTextSize(14);
         gh.setTag("cc:home");
+        castOnly.add(gh);
         castBox.addView(gh, Ui.matchWrap(this, 8));
         TextView watch = Ui.button(this, "📱  Watch on this phone too", Ui.PRIMARY, new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(WatchActivity.intent(BrowserActivity.this)); }
@@ -838,11 +842,13 @@ public class BrowserActivity extends Activity {
         Chromecast.State st = s.state;
         String time = st.duration > 0 ? "  ·  " + CastUi.clock(st.position()) + " / " + CastUi.clock(st.duration)
                 : ("PLAYING".equals(st.playerState) && st.position() > 0 ? "  ·  " + CastUi.clock(st.position()) : "");
-        setIfChanged(castStatus, "📡  Chromecast: " + st.text() + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time
+        setIfChanged(castStatus, Chromecast.heading(s) + (st.title.isEmpty() || st.error != null ? "" : "\n" + st.title) + time
                 + (st.guardNote == null ? "" : "\n🛡 " + st.guardNote)
                 + (s.sourcePage() == null ? "" : "\n🔗 Tap to open its page (the TV keeps playing)"));
         castStatus.setClickable(s.sourcePage() != null);
         castStatus.setFocusable(s.sourcePage() != null);
+        // Undoing other devices' changes, and Google Home, are Chromecast's.
+        for (View v : castOnly) visibleIf(v, s.device.cast());
         setIfChanged(castGuard, Chromecast.guardOn(this) ? "🛡  Protected from other devices: On" : "🛡  Protected from other devices: Off");
         String relay = TvRelay.status();
         setIfChanged(castRelay, (TvRelay.enabled(this) ? "📡  Through the phone when the TV can't get a stream: On" : "📡  Through the phone when the TV can't get a stream: Off")
@@ -1359,8 +1365,8 @@ public class BrowserActivity extends Activity {
     private void askTarget(final String url) {
         final Chromecast.Device d = Prefs.channelTv(this);
         List<String> items = new ArrayList<>();
-        if (d != null) items.add("📡  Chromecast · " + d.name);
-        items.add("📡  Chromecast: choose a TV…");
+        if (d != null) items.add("📡  " + (d.cast() ? "Chromecast · " : "") + d.name);
+        items.add("📡  Smart TV or Chromecast: choose a TV…");
         items.add("🖥  TV screen (cable, Wireless DeX or Miracast)");
         items.add("📱  Just open it on the phone");
         Ui.show(Ui.dialog(this).setTitle("Play this channel on")
@@ -1373,7 +1379,7 @@ public class BrowserActivity extends Activity {
                                 @Override public void picked(Chromecast.Device tv) {
                                     // Remembered as the channels' Chromecast TV (still asking each time unless you set it).
                                     Prefs.sp(BrowserActivity.this).edit().putString("ch.cc.name", tv.name).putString("ch.cc.host", tv.host)
-                                            .putInt("ch.cc.port", tv.port).apply();
+                                            .putInt("ch.cc.port", tv.port).putString("ch.cc.loc", tv.location).putString("ch.cc.dial", tv.dial).apply();
                                     playChannelOn(url, tv);
                                 }
                             });

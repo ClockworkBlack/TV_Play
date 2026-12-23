@@ -119,6 +119,20 @@ final class YouTubeCast {
         command(l, "addVideo", map("videoId", checkId(videoId)));
     }
 
+    /** "play" or "pause" (Chromecast TVs do these through Cast instead). */
+    static void control(Lounge l, String name) throws IOException { command(l, name, map()); }
+
+    /** The screen id of the TV's YouTube app started with [pairing], a random code of ours; null while it isn't up yet. */
+    static String screenFor(String pairing) {
+        try {
+            JSONObject s = json(post(base + "/api/lounge/pairing/get_screen", null, form(map("pairing_code", pairing)), null)).optJSONObject("screen");
+            String id = s == null ? null : s.optString("screenId", null);
+            return id == null || id.isEmpty() || id.length() > 200 ? null : id;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     private static String checkId(String id) throws IOException {
         if (id == null || !ID.matcher(id).matches()) throw new IOException("not a YouTube video id");
         return id;

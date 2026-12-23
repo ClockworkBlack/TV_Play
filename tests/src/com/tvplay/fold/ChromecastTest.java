@@ -387,8 +387,8 @@ public class ChromecastTest {
         tool.performClick();
         ShadowLooper.idleMainLooper();
         android.app.AlertDialog cm = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
-        assertEquals(MainActivity.CAST_HOME, cm.getListView().getAdapter().getItem(2));
-        cm.getListView().performItemClick(null, 2, 2);
+        assertEquals(MainActivity.CAST_HOME, cm.getListView().getAdapter().getItem(3));
+        cm.getListView().performItemClick(null, 3, 3);
         ShadowLooper.idleMainLooper();
         android.app.Dialog fromTools = org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertNotSame(tip, fromTools);
@@ -440,7 +440,7 @@ public class ChromecastTest {
         assertTrue(sc.get().isFinishing());
         assertEquals("s9", tv.next("STOP").getString("sessionId"));
         waitFor(new java.util.concurrent.Callable<Boolean>() {
-            @Override public Boolean call() { return "Chromecast stopped on Test TV.".equals(String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())); }
+            @Override public Boolean call() { return "Casting stopped on Test TV.".equals(String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast())); }
         });
         sc.destroy();
     }

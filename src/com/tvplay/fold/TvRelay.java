@@ -48,7 +48,7 @@ final class TvRelay {
     static final int MAX_ENTRIES = 4000, THREADS = 6, MAX_PLAYLIST = 2 * 1024 * 1024, HEAD = 2560;
     static final int CONNECT_MS = 8000, READ_MS = 15000;
     static final long IDLE_STOP_MS = 3 * 60 * 1000;
-    static final int PLAYLIST = 0, PIECE = 1, RAW = 2;
+    static final int PLAYLIST = 0, PIECE = 1, RAW = 2, JOIN = 3;
 
     static boolean enabled(Context c) { return Prefs.sp(c).getBoolean(PREF_ON, true); }
 
@@ -69,16 +69,39 @@ final class TvRelay {
     static synchronized String relay(Context c, String tvHost, String url, Map<String, String> headers) throws IOException {
         if (!StreamProbe.secure(url)) throw new IOException("not a secure (https) address");
         InetAddress tv = InetAddress.getByName(tvHost);
-        if (current != null && (!current.tv.equals(tv) || current.closed)) { current.close(); current = null; }
-        if (current == null) {
-            current = new Server(c.getApplicationContext(), tv);
-            current.start();
-        }
+        serverFor(c, tv);
         String kindHint = url.toLowerCase(Locale.ROOT);
         int kind = kindHint.contains(".mp4") || kindHint.contains(".webm") ? RAW : PLAYLIST;
         String out = current.address(url, kind, headers, false);
         TvLog.i("relay", "📡 " + TvLog.url(url) + " goes to the TV through the phone (" + current.base.replaceAll("/[0-9a-f]{32}/$", "/…/") + ")");
         return out;
+    }
+
+    private static void serverFor(Context c, InetAddress tv) throws IOException {
+        if (current != null && (!current.tv.equals(tv) || current.closed)) { current.close(); current = null; }
+        if (current == null) {
+            current = new Server(c.getApplicationContext(), tv);
+            current.start();
+        }
+    }
+
+    /** For DLNA TVs: the address of a plain video file at [url], as [mime]. The TV can skip in it. */
+    static synchronized String file(Context c, String tvHost, String url, Map<String, String> headers, String mime) throws IOException {
+        if (!StreamProbe.secure(url)) throw new IOException("not a secure (https) address");
+        serverFor(c, InetAddress.getByName(tvHost));
+        return current.add(new Item(url, RAW, headers, false, mime, null)) + (mime.contains("webm") ? ".webm" : ".mp4");
+    }
+
+    /** For DLNA TVs: the address of the HLS stream [plan] joined into one continuous video, from second [at]. */
+    static synchronized String join(Context c, String tvHost, String url, HlsJoin.Plan plan, String mime, double at) throws IOException {
+        serverFor(c, InetAddress.getByName(tvHost));
+        return current.add(new Item(url, JOIN, plan.headers, false, mime, plan)) + "-" + (long) Math.ceil(at)
+                + ("fmp4".equals(plan.format) ? ".mp4" : "aac".equals(plan.format) ? ".aac" : ".ts");
+    }
+
+    /** DLNA's description of what the phone serves: a joined stream can't be skipped in, a file can. */
+    static String features(boolean joined) {
+        return (joined ? "DLNA.ORG_OP=00;DLNA.ORG_CI=1" : "DLNA.ORG_OP=01;DLNA.ORG_CI=0") + ";DLNA.ORG_FLAGS=01700000000000000000000000000000";
     }
 
     /** True if [url] is one of the relay's addresses. */
@@ -229,8 +252,12 @@ final class TvRelay {
         final int kind;
         final Map<String, String> headers;
         final boolean encrypted;
-        Item(String url, int kind, Map<String, String> headers, boolean encrypted) {
-            this.url = url; this.kind = kind; this.headers = headers; this.encrypted = encrypted;
+        /** For DLNA TVs: the format's name the TV was given, and how to join the stream (JOIN only). */
+        final String mime;
+        final HlsJoin.Plan plan;
+        Item(String url, int kind, Map<String, String> headers, boolean encrypted) { this(url, kind, headers, encrypted, null, null); }
+        Item(String url, int kind, Map<String, String> headers, boolean encrypted, String mime, HlsJoin.Plan plan) {
+            this.url = url; this.kind = kind; this.headers = headers; this.encrypted = encrypted; this.mime = mime; this.plan = plan;
         }
     }
 
@@ -309,12 +336,18 @@ final class TvRelay {
             return base + id + "." + ext(url, kind);
         }
 
+        /** A new address for [e] alone, without its ending. */
+        synchronized String add(Item e) {
+            String id = Integer.toString(ids.incrementAndGet(), 36);
+            byId.put(id, e);
+            return base + id;
+        }
+
         /** The first address handed to the TV (the stream itself). */
         synchronized Item rootItem() { return byId.get("1"); }
 
         synchronized Item entry(String rest) {
-            int dot = rest.indexOf('.');
-            return byId.get(dot < 0 ? rest : rest.substring(0, dot));
+            return byId.get(rest.split("[.-]", 2)[0]);
         }
 
         static String ext(String url, int kind) {
@@ -382,10 +415,10 @@ final class TvRelay {
                 String id = path.substring(prefix.length());
                 int dot = id.indexOf('.');
                 if (dot > 0) id = id.substring(0, dot);
-                String what = (e.kind == PLAYLIST ? "playlist" : e.kind == RAW ? "file" : "piece") + " #" + id + ("HEAD".equals(method) ? " (HEAD)" : "")
+                String what = (e.kind == PLAYLIST ? "playlist" : e.kind == JOIN ? "joined stream" : e.kind == RAW ? "file" : "piece") + " #" + id + ("HEAD".equals(method) ? " (HEAD)" : "")
                         + (range != null ? " (" + range + ")" : "");
                 try {
-                    String got = e.kind == PLAYLIST ? playlist(e, out, body) : piece(e, out, body, e.kind == RAW ? range : null);
+                    String got = e.kind == PLAYLIST ? playlist(e, out, body) : e.kind == JOIN ? joined(e, out, body, id, req[3], range) : piece(e, out, body, e.kind == RAW ? range : null);
                     noteAsked(what + " → " + got);
                 } catch (IOException | RuntimeException x) {
                     noteAsked(what + " → broke off (" + x.getClass().getSimpleName() + ")");
@@ -394,6 +427,45 @@ final class TvRelay {
             } catch (IOException | RuntimeException ignored) {
             } finally {
                 try { s.close(); } catch (IOException ignored) {}
+            }
+        }
+
+        /** The pieces of an HLS stream as one video without an end the phone knows, for TVs that only take a plain file. */
+        private String joined(Item e, OutputStream out, boolean body, String id, String version, String range) throws IOException {
+            String extra = "contentFeatures.dlna.org: " + features(true) + "\r\ntransferMode.dlna.org: Streaming\r\nAccept-Ranges: none\r\n";
+            if (range != null && !range.replace(" ", "").startsWith("bytes=0-")) {
+                head(out, 416, "Range Not Satisfiable", null, 0, null, extra);
+                return "416 (a stream can't be skipped in)";
+            }
+            boolean chunked = body && !"HTTP/1.0".equals(version);
+            head(out, 200, "OK", e.mime, -1, "no-cache", extra + (chunked ? "Transfer-Encoding: chunked\r\n" : ""));
+            if (!body) return "200 (headers only)";
+            double at = 0;
+            int dash = id.indexOf('-');
+            try { if (dash > 0) at = Double.parseDouble(id.substring(dash + 1)); } catch (NumberFormatException ignored) {}
+            HlsJoin.Reader r = new HlsJoin.Reader(e.plan, at);
+            long sent = 0;
+            try {
+                byte[] b;
+                while (!closed && (b = r.next()) != null) {
+                    if (chunked) out.write((Integer.toHexString(b.length) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                    out.write(b);
+                    if (chunked) out.write(new byte[]{'\r', '\n'});
+                    out.flush();
+                    lastRequestAt = System.currentTimeMillis();
+                    sent += b.length;
+                    bytes.addAndGet(b.length);
+                    if (pieces.incrementAndGet() == 1) TvLog.i("relay", "the TV got its first video piece through the phone (" + b.length / 1024 + " KB)");
+                    if (pieces.get() % 10 == 1) TvPlayService.update(c);
+                }
+                if (chunked) out.write("0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                out.flush();
+                return "200, " + sent / 1024 + " KB";
+            } catch (IOException x) {
+                if (sent == 0) throw x;
+                return "200, " + sent / 1024 + " KB, then the TV hung up";
+            } finally {
+                r.close();
             }
         }
 
@@ -475,6 +547,10 @@ final class TvRelay {
                     StringBuilder extra = new StringBuilder();
                     if (cr != null) extra.append("Content-Range: ").append(cr).append("\r\n");
                     extra.append("Accept-Ranges: bytes\r\n");
+                    if (e.mime != null) {
+                        type = e.mime;
+                        extra.append("contentFeatures.dlna.org: ").append(features(false)).append("\r\ntransferMode.dlna.org: Streaming\r\n");
+                    }
                     head(out, code, code == 206 ? "Partial Content" : "OK", type.isEmpty() ? "application/octet-stream" : type, len, null, extra.toString());
                     long n = body ? pipe(in, out, null, 0) : 0;
                     return code + ", " + n / 1024 + " KB";
@@ -628,7 +704,7 @@ final class TvRelay {
             out.flush();
         }
 
-        /** {method, path, range} of an HTTP request, or null. Reads at most 16 KB of headers. */
+        /** {method, path, range, version} of an HTTP request, or null. Reads at most 16 KB of headers. */
         static String[] readRequest(InputStream in) throws IOException {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             int prev3 = 0, c;
@@ -650,7 +726,7 @@ final class TvRelay {
             String path = first[1];
             int q = path.indexOf('?');
             if (q >= 0) path = path.substring(0, q);
-            return new String[]{first[0].toUpperCase(Locale.ROOT), path, range};
+            return new String[]{first[0].toUpperCase(Locale.ROOT), path, range, first.length > 2 ? first[2].trim() : "HTTP/1.0"};
         }
 
         private static byte[] readAll(InputStream in, int max) throws IOException {

@@ -168,7 +168,7 @@ public class TvPlayService extends Service {
         TvBrowserActivity b = TvBrowserActivity.current();
         String text;
         Chromecast.Session cs = Chromecast.session();
-        if (cs != null) text = "📡 Chromecast: " + cs.state.text() + (cs.state.title.isEmpty() ? "" : " · " + cs.state.title)
+        if (cs != null) text = Chromecast.heading(cs) + (cs.state.title.isEmpty() ? "" : " · " + cs.state.title)
                 + (cs.viaPhone() ? " · through your phone" : "");
         else if (s.active && b != null) text = "On the TV: " + s.title + " · Browser open behind it";
         else if (s.active) text = "On the TV: " + s.title + " · phone is free";

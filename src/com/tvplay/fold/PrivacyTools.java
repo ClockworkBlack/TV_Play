@@ -21,13 +21,13 @@ final class PrivacyTools {
             + "?query part). Only you can copy or share it (Tools → Log).\n"
             + "• TV Browser: channels (saved pages), the last page, sites the ad blocker learned to block, and the usual browser data "
             + "(cookies and logins, site storage, cache).\n"
-            + "• The last Chromecast TV you used (its name and local address). Casts are sent to the TV as “TV Play”, "
+            + "• The last TV you cast to (its name and local address). Casts are sent to the TV as “TV Play”, "
             + "not the page's name.\n\n"
             + "What it doesn't do: no accounts, analytics, ads or trackers. Nothing is sent to the developer. "
             + "Settings are left out of cloud backups (a phone-to-phone transfer you start yourself can copy them).\n\n"
             + "Network: TV Play never goes online on its own. It only connects when you use a feature: pages you open "
             + "(with the system's Google Safe Browsing checks); Google Search, when what you type in the TV Browser isn't a web "
-            + "address; looking for Chromecast TVs on your Wi-Fi and sending videos to the one you pick; telling YouTube's TV "
+            + "address; looking for Chromecast and other smart TVs on your Wi-Fi and sending videos to the one you pick; telling YouTube's TV "
             + "service which video to play on your TV (when you use YouTube on the TV; it gets a random remote id that is new each "
             + "time TV Play starts, never one that stays with this phone); and the ad-blocking lists from GitHub when you tap "
             + "“Update block list” (without your phone's model or Android version).\n\n"
@@ -56,7 +56,7 @@ final class PrivacyTools {
         final String[] items = {
                 "Browsing data: cookies and logins, site storage, cache, history (including the last page)",
                 "TV Browser lists: channels (saved pages), sites the ad blocker learned",
-                "Last Chromecast TV",
+                "Last TV you cast to",
                 "TV Play's log"};
         final boolean[] on = {true, false, false, false};
         Ui.show(Ui.dialog(a).setTitle("Clear data")
@@ -104,7 +104,7 @@ final class PrivacyTools {
         TestMemory.clear(c);
         Samples.clear(c);
         if (Chromecast.active()) Chromecast.stop();
-        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove("ch.target").remove("ch.cc.name").remove("ch.cc.host").remove("ch.cc.port").remove(GoogleHome.HINT_PREF)
+        Prefs.sp(c).edit().remove("cc.last").remove("cc.host").remove("cc.port").remove("ch.target").remove("ch.cc.name").remove("ch.cc.host").remove("ch.cc.port").remove("cc.loc").remove("cc.dial").remove("ch.cc.loc").remove("ch.cc.dial").remove(GoogleHome.HINT_PREF)
                 .remove(YouTubeCast.OLD_ID_PREF).apply();
     }
 

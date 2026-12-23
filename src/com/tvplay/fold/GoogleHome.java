@@ -68,7 +68,7 @@ final class GoogleHome {
     /** Shows the tip once while something TV Play started is casting. */
     static void hintIfCasting(Activity a) {
         Chromecast.Session s = Chromecast.session();
-        if (s != null && !s.isClosed()) hintOnce(a);
+        if (s != null && !s.isClosed() && s.device.cast()) hintOnce(a);
     }
 
     private static boolean onPhone(Activity a) {

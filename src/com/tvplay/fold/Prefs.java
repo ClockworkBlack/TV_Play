@@ -186,7 +186,8 @@ final class Prefs {
 
     static void setChannelTarget(Context c, String target, Chromecast.Device d) {
         SharedPreferences.Editor e = sp(c).edit().putString("ch.target", target);
-        if (d != null) e.putString("ch.cc.name", d.name).putString("ch.cc.host", d.host).putInt("ch.cc.port", d.port);
+        if (d != null) e.putString("ch.cc.name", d.name).putString("ch.cc.host", d.host).putInt("ch.cc.port", d.port)
+                .putString("ch.cc.loc", d.location).putString("ch.cc.dial", d.dial);
         e.apply();
     }
 
@@ -194,7 +195,7 @@ final class Prefs {
     static Chromecast.Device channelTv(Context c) {
         String host = sp(c).getString("ch.cc.host", null);
         if (host == null) return null;
-        return new Chromecast.Device(sp(c).getString("ch.cc.name", "your TV"), host, sp(c).getInt("ch.cc.port", 8009), null);
+        return Chromecast.saved(c, sp(c).getString("ch.cc.name", "your TV"), host, "ch.cc.");
     }
 
     /** The server you chose for a channel (e.g. "Server 2"), or null for the page's default. */

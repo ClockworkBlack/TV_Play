@@ -1,6 +1,6 @@
 # TV Play
 
-**Download:** [TV-Play-4.20.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.17.apk) (Android 11+). Checksums in [download/](download/README.md).
+**Download:** [TV-Play-4.20.apk](https://github.com/ClockworkBlack/TV_Play/raw/main/download/TV-Play-4.20.apk) (Android 11+). Checksums in [download/](download/README.md).
 
 An Android helper for playing games and showing apps or web pages on a TV from a Samsung Galaxy phone
 (built and tested around the Galaxy Z Fold series and Samsung DeX), with a PS5 DualSense controller.
@@ -26,6 +26,14 @@ It fixes the everyday annoyances of phone-to-TV gaming:
 - **TV Browser:** a web page on the TV with a phone remote (touchpad, typing, controller support), ad and pop-up
   blocking that learns, and saved pages. **🔗 Copy link** copies the page you're on (hold it to share); **📋 Paste link**
   opens a link you copied.
+- **Smart TVs without Chromecast** (a 2015 Samsung, and most Samsung, LG, Sony, Panasonic, Philips… since about 2010):
+  main screen → **📡 Connect & cast to a TV** → **🔗 Connect a smart TV or Chromecast**. TV Play finds the TV on the Wi-Fi;
+  if the router keeps them apart, **TV not listed?** connects by the TV's IP address. The first time, choose **Allow** if the
+  TV asks. Then page videos and channels play on it with the usual remote (pause, skip, volume, stop, switch server).
+  These TVs can't open websites' https streams, so the video always goes through your phone, which joins the stream's pieces
+  into one plain video (nothing is re-encoded): keep the phone on the Wi-Fi. **YouTube** opens in the TV's own YouTube app
+  when the TV allows that (DIAL). What these TVs can't do: DASH streams, streams that send their sound separately, and
+  copy-protected ones; live streams can't be skipped in. Games and whole apps need Wireless DeX or the cable, as before.
 - **Chromecast:** sends the video a web page is playing to a TV with Chromecast built in; the TV streams it itself and
   the phone is free. Stop it from the main screen, the notification, the browser remote or a home-screen shortcut.
   **Switching is one tap:** after you cast, the page stays open on the phone (muted). Pick another server or video
@@ -36,11 +44,11 @@ It fixes the everyday annoyances of phone-to-TV gaming:
   **Protected from other devices** (on by default): if another phone on the Wi-Fi pauses, skips, stops, replaces or
   changes the volume of your cast, TV Play undoes it, and other phones only see the name "TV Play".
   **Google Home:** every cast TV Play starts (page videos and YouTube) is an ordinary Cast session, so the TV and what
-  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools → Cast & Chromecast,
+  it's playing show in Google's Google Home app like any other cast. **Find the TV in Google Home** (Tools → Connect & cast to a TV,
   the browser remote and Privacy & data, and once after your first cast) names the exact TV, opens Google Home and shows how to
   turn off "Let others control your cast media" for it.
 - **Main-screen Tools**, grouped: **🌐 Open the browser (web & YouTube)** is the one tile that opens the TV Browser;
-  **📡 Cast & Chromecast** has Wireless DeX, Stop Chromecast and Google Home (the last two once you've cast);
+  **📡 Connect & cast to a TV** has connecting a smart TV, Wireless DeX, Stop and Google Home (the last two once you've cast);
   **⚙ Settings** has the on/off switches (full-screen games, black phone screen, keep running in background, auto
   best picture), with the same defaults as before. In the TV Browser, **🛡 Ad blocker** and **⚙ Page options** (desktop
   site, third-party cookies, Open in Chrome) hold the less-used controls.
@@ -175,7 +183,7 @@ TV Play doesn't include games, BIOS files or emulators. Use games you own.
 
 - Android 11 or newer (minSdk 30, targetSdk 36). Best on Samsung phones with DeX.
 - For the cable setup: a USB-C hub with HDMI out, with **DeX** on (not Screen mirroring).
-- Wireless DeX needs a TV that supports Miracast screen mirroring. The Chromecast button needs a TV with Chromecast built in.
+- Wireless DeX needs a TV that supports Miracast screen mirroring. Playing videos over Wi-Fi needs a TV with Chromecast or DLNA (most smart TVs).
 - Optional: a PS5 DualSense (Bluetooth or USB), an emulator such as ARMSX2.
 
 ## Build
@@ -205,8 +213,8 @@ Robolectric tests run on a computer, no phone needed (JDK 17+, Maven, network on
 tests/run-tests.sh
 ```
 
-165 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
-the Chromecast protocol (against a fake TV and hostile ones), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
+174 tests cover launching on the TV display, controller refocus, mirroring detection, the browser and ad blocker,
+the Chromecast protocol (against a fake TV and hostile ones), smart TVs over DLNA and DIAL (against a fake TV), YouTube on the TV (against a fake TV and a fake YouTube service), the Google Home helper, Watch on phone, the UI,
 and the security fixes (`SecurityTest`).
 Screenshots go to `tests/build/pics`.
 
@@ -215,7 +223,7 @@ Screenshots go to `tests/build/pics`.
 | Permission | Why |
 | --- | --- |
 | Internet | TV Browser, Chromecast, blocklist updates |
-| Network / Wi-Fi state, multicast | Finding Chromecast TVs on your Wi-Fi |
+| Network / Wi-Fi state, multicast | Finding Chromecast and other smart TVs on your Wi-Fi |
 | Foreground service, notifications | Keeps a game/page/cast running and controllable while you use other apps |
 | Wake lock | Keeps the phone awake while a cast goes 📡 through the phone (only then) |
 | Vibrate | Controller rumble test |
@@ -226,7 +234,7 @@ TV Play can also see which installed apps have a launcher icon, to offer them in
 
 TV Play has no accounts, analytics, ads or trackers, and sends nothing to the developer. It never goes online on its
 own: it only connects when you use a feature: the pages you open (with the system WebView's Google Safe Browsing
-checks), Google Search when what you type in the TV Browser isn't a web address, looking for Chromecast TVs on your
+checks), Google Search when what you type in the TV Browser isn't a web address, looking for Chromecast and other smart TVs on your
 Wi-Fi, sending a video to the TV you pick, telling YouTube's TV-remote service (youtube.com) which video to play on
 your TV when you use YouTube on the TV (with a random remote id that is new each time TV Play starts, never saved),
 for a cast that goes 📡 through the phone, fetching that stream for your TV (and answering only that TV on your
@@ -237,7 +245,7 @@ In the TV Browser, third-party cookies are off unless you turn them on (TV Brows
 but can't be used until you unlock (△ still plays and pauses).
 
 Settings stay on the phone and are left out of cloud backups. **Tools → Privacy & data** shows what's kept and clears it
-(cookies and logins, site data, cache and history, saved lists, the last Chromecast TV). When a TV page's password box is
+(cookies and logins, site data, cache and history, saved lists, the last TV you cast to). When a TV page's password box is
 selected, what you type on the phone is hidden and the keyboard doesn't learn it; **Hide typing** does the same by hand.
 
 Security: reviewed against all 24 OWASP MASVS v2.1 controls. 2.9 re-checked every earlier claim against the code and

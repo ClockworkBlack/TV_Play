@@ -10,7 +10,7 @@ import android.widget.ArrayAdapter;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The Chromecast TV chooser: finds TVs on the Wi-Fi, remembers the one you used last. */
+/** The TV chooser: finds TVs (Chromecast, and smart TVs with DLNA such as a 2015 Samsung) on the Wi-Fi, remembers the one you used last. */
 final class CastUi {
     private CastUi() {}
 
@@ -18,7 +18,7 @@ final class CastUi {
     static volatile Chromecast.Finder lastFinder; // for tests
 
     /**
-     * Finds Chromecast TVs and always lets you choose which one (last used on top), so it never
+     * Finds TVs and always lets you choose which one (last used on top), so it never
      * goes to a neighbour's or another room's TV by mistake. [started] runs once it's sent.
      */
     static void pick(final Activity a, final CastMedia.Found media, final String title, final Runnable started) {
@@ -26,7 +26,7 @@ final class CastUi {
             @Override public void picked(Chromecast.Device d) {
                 start(a, d, media, title);
                 if (started != null) started.run();
-                GoogleHome.hintOnce(a); // after [started], which may close the page
+                if (d.cast()) GoogleHome.hintOnce(a); // after [started], which may close the page
             }
         });
     }
@@ -37,7 +37,7 @@ final class CastUi {
     static void pickTv(final Activity a, final TvPicked cb) {
         final List<Chromecast.Device> shown = new ArrayList<>();
         final ArrayAdapter<String> adapter = new ArrayAdapter<>(a, android.R.layout.simple_list_item_1, new ArrayList<String>());
-        adapter.add("Looking for Chromecast TVs on your Wi-Fi…");
+        adapter.add("Looking for TVs on your Wi-Fi…");
         final String last = Prefs.sp(a).getString(LAST, "");
         final Handler h = new Handler(Looper.getMainLooper());
         final Chromecast.Finder[] finder = new Chromecast.Finder[1];
@@ -49,14 +49,17 @@ final class CastUi {
                 for (Chromecast.Device d : devices) if (d.name.equals(last)) shown.add(d);
                 for (Chromecast.Device d : devices) if (!d.name.equals(last)) shown.add(d);
                 adapter.clear();
-                for (Chromecast.Device d : shown) adapter.add("📺  " + d.label() + (d.name.equals(last) ? "  · last used" : ""));
+                for (Chromecast.Device d : shown) adapter.add("📺  " + d.label() + (!d.cast() && d.location.isEmpty() ? "  · YouTube only" : "") + (d.name.equals(last) ? "  · last used" : ""));
                 adapter.notifyDataSetChanged();
-                if (dlg[0] != null) dlg[0].setTitle("Chromecast: choose which TV");
+                if (dlg[0] != null) dlg[0].setTitle("Choose which TV");
             }
         });
         lastFinder = finder[0];
-        dlg[0] = Ui.show(Ui.dialog(a).setTitle("Chromecast: finding TVs…")
+        dlg[0] = Ui.show(Ui.dialog(a).setTitle("Finding TVs…")
                 .setAdapter(adapter, null)
+                .setNeutralButton("TV not listed?", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { notListed(a, cb); }
+                })
                 .setNegativeButton("Cancel", null)
                 .setOnDismissListener(new DialogInterface.OnDismissListener() {
                     @Override public void onDismiss(DialogInterface d) { finder[0].stop(); h.removeCallbacksAndMessages(null); }
@@ -77,10 +80,62 @@ final class CastUi {
             @Override public void run() {
                 if (!shown.isEmpty() || !dlg[0].isShowing()) return;
                 adapter.clear();
-                adapter.add("No Chromecast TV found yet. Make sure the TV is on and on the same Wi-Fi as the phone (not a guest network). Still looking…");
+                adapter.add("No TV found yet. Make sure the TV is on and on the same Wi-Fi as the phone (not a guest network). Still looking… Tap “TV not listed?” to connect by its address.");
                 adapter.notifyDataSetChanged();
             }
         }, 8000);
+    }
+
+    /** The search can't find it (some routers keep devices apart): connect by the TV's address, or mirror instead. */
+    static void notListed(final Activity a, final TvPicked cb) {
+        final android.widget.EditText in = new android.widget.EditText(a);
+        in.setTag("tv:address");
+        in.setSingleLine();
+        in.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        in.setHint("192.168.1.50");
+        Ui.show(Ui.dialog(a).setTitle("Connect by the TV's address")
+                .setMessage("Works with most smart TVs since about 2010 (Samsung, LG, Sony, Panasonic, Philips…) and Chromecast.\n\n"
+                        + "1. Turn the TV on. TV and phone go on the same Wi-Fi, not a guest network.\n"
+                        + "2. Find the TV's IP address. On a Samsung: Menu → Network → Network Status → IP Settings.\n"
+                        + "3. Type it here. If the TV asks whether to allow the phone, choose Allow.\n\n"
+                        + "To show games or whole apps, use Wireless DeX / screen mirroring instead.")
+                .setView(in)
+                .setPositiveButton("Connect", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { connect(a, in.getText().toString().trim(), cb); }
+                })
+                .setNeutralButton("Mirroring", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { Cast.open(a); }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    static void connect(final Activity a, final String host, final TvPicked cb) {
+        if (!host.matches("\\d{1,3}(\\.\\d{1,3}){3}") || !Chromecast.isLocal(host)) {
+            Ui.toast(a, "That isn't a TV's address on your Wi-Fi. It looks like 192.168.1.50.");
+            return;
+        }
+        Ui.toast(a, "Looking for the TV at " + host + "…");
+        final Handler h = new Handler(Looper.getMainLooper());
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                final Chromecast.Device d = Upnp.probe(host);
+                TvLog.i("tvsearch", d == null ? "nothing that plays videos at the address typed" : "found " + d.label() + " by its address");
+                h.post(new Runnable() {
+                    @Override public void run() {
+                        if (a.isFinishing() || a.isDestroyed()) return;
+                        if (d == null) {
+                            Ui.info(a, "No TV answered", "Nothing at " + host + " answered as a TV. Check that the TV is on, the address is right and both are on the same Wi-Fi. "
+                                    + "Some TVs need “allow phones / media sharing” turned on in their network settings.\n\nThe HDMI cable and screen mirroring work without this.");
+                            return;
+                        }
+                        Chromecast.remember(a, d);
+                        cb.picked(d);
+                    }
+                });
+            }
+        }, "tvplay-probe");
+        t.setDaemon(true);
+        t.start();
     }
 
     static void start(Activity a, Chromecast.Device d, CastMedia.Found media, String title) {
@@ -138,7 +193,7 @@ final class CastUi {
                 Prefs.endSession(a);
                 Ui.toast(a, "Opening YouTube on " + d.name + "…");
                 Chromecast.castYouTube(a, d, videoId, title, false, after);
-                GoogleHome.hintOnce(a);
+                if (d.cast()) GoogleHome.hintOnce(a);
             }
         });
     }

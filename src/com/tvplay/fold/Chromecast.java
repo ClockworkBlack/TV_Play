@@ -60,8 +60,25 @@ final class Chromecast {
     static final class Device {
         final String name, host, model;
         final int port;
+        /** Smart TVs without Chromecast: where the TV describes its DLNA player, and its app starter (DIAL); "" if none. */
+        final String location, dial;
         Device(String name, String host, int port, String model) {
             this.name = name; this.host = host; this.port = port; this.model = model;
+            this.location = ""; this.dial = "";
+        }
+        /** A smart TV without Chromecast. */
+        Device(String name, String host, String model, String location, String dial) {
+            this.name = name; this.host = host; this.port = 0; this.model = model;
+            this.location = location == null ? "" : location; this.dial = dial == null ? "" : dial;
+        }
+        /** True for a Chromecast TV, false for a smart TV reached with DLNA / DIAL (DlnaSession). */
+        boolean cast() { return port > 0; }
+        /** What two finds of the TV at one address say together: Chromecast wins, as it does the most. */
+        Device merge(Device d) {
+            if (d.cast()) return d;
+            if (cast()) return this;
+            Device named = location.isEmpty() && !d.location.isEmpty() ? d : this;
+            return new Device(named.name, host, named.model, location.isEmpty() ? d.location : location, dial.isEmpty() ? d.dial : dial);
         }
         String label() { return model == null || model.isEmpty() || model.equalsIgnoreCase(name) ? name : name + " (" + model + ")"; }
     }
@@ -79,6 +96,7 @@ final class Chromecast {
         private boolean resolving, stopped;
         private WifiManager.MulticastLock lock;
         private NsdManager.DiscoveryListener dl;
+        private Upnp.Search smart;
 
         Finder(Context c, FoundListener l) {
             this.c = c.getApplicationContext();
@@ -89,12 +107,19 @@ final class Chromecast {
         List<Device> devices() { synchronized (found) { return new ArrayList<>(found); } }
 
         void start() {
-            if (nsd == null) return;
+            startCast();
+            // Smart TVs without Chromecast, once the multicast lock is held.
+            smart = new Upnp.Search(new Upnp.Found() { @Override public void found(Device d) { add(d); } });
+            smart.start();
+        }
+
+        private void startCast() {
             try {
                 WifiManager wm = c.getSystemService(WifiManager.class);
                 if (wm != null) { lock = wm.createMulticastLock("tvplay-cast"); lock.setReferenceCounted(false); lock.acquire(); }
             } catch (RuntimeException ignored) {
             }
+            if (nsd == null) return;
             dl = new NsdManager.DiscoveryListener() {
                 @Override public void onStartDiscoveryFailed(String t, int e) {}
                 @Override public void onStopDiscoveryFailed(String t, int e) {}
@@ -158,7 +183,7 @@ final class Chromecast {
         void add(final Device d) {
             synchronized (found) {
                 for (int i = 0; i < found.size(); i++) {
-                    if (found.get(i).host.equals(d.host)) { found.set(i, d); notifyChanged(); return; }
+                    if (found.get(i).host.equals(d.host)) { found.set(i, found.get(i).merge(d)); notifyChanged(); return; }
                 }
                 // Announcements come from anyone on the Wi-Fi: a flood of fake TVs can't grow the list without end.
                 if (found.size() >= MAX_DEVICES) return;
@@ -174,6 +199,7 @@ final class Chromecast {
 
         void stop() {
             stopped = true;
+            if (smart != null) smart.stop();
             if (dl != null && nsd != null) {
                 try { nsd.stopServiceDiscovery(dl); } catch (RuntimeException ignored) {}
             }
@@ -223,6 +249,9 @@ final class Chromecast {
     /** The current cast, or null. Stays after the video ends until stop(). */
     static Session session() { return session; }
 
+    /** "Chromecast: Playing on …" for a Chromecast TV, "TV: …" for another smart TV. */
+    static String heading(Session s) { return (s.device.cast() ? "📡 Chromecast: " : "📡 TV: ") + s.state.text(); }
+
     static boolean active() {
         Session s = session;
         return s != null && !s.closed;
@@ -236,7 +265,8 @@ final class Chromecast {
         Session old = session;
         // Moving to another TV: stop the video on the old one.
         if (old != null) old.close(!old.device.host.equals(d.host));
-        Session s = new Session(c.getApplicationContext(), d, url, type, title);
+        Session s = d.cast() ? new Session(c.getApplicationContext(), d, url, type, title)
+                : new DlnaSession(c.getApplicationContext(), d, url, type, title);
         session = s;
         s.start();
         TvPlayService.start(c);
@@ -256,7 +286,8 @@ final class Chromecast {
             return old;
         }
         if (old != null) old.close(true);
-        Session s = new Session(c.getApplicationContext(), d, YouTubeCast.APP, videoId, title, cb);
+        Session s = d.cast() ? new Session(c.getApplicationContext(), d, YouTubeCast.APP, videoId, title, cb)
+                : new DlnaSession(c.getApplicationContext(), d, videoId, title, cb);
         session = s;
         s.start();
         TvPlayService.start(c);
@@ -293,7 +324,7 @@ final class Chromecast {
         }
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
-                final int r = stopRemote(d);
+                final int r = d.cast() ? stopRemote(d) : DlnaSession.stopRemote(d);
                 if (cb != null) main.post(new Runnable() { @Override public void run() { cb.done(r, d.name); } });
                 main.post(new Runnable() { @Override public void run() { TvPlayService.update(c); } });
             }
@@ -381,20 +412,29 @@ final class Chromecast {
     }
 
     static void remember(Context c, Device d) {
-        Prefs.sp(c).edit().putString("cc.last", d.name).putString("cc.host", d.host).putInt("cc.port", d.port).apply();
+        Prefs.sp(c).edit().putString("cc.last", d.name).putString("cc.host", d.host).putInt("cc.port", d.port)
+                .putString("cc.loc", d.location).putString("cc.dial", d.dial).apply();
     }
 
     /** The TV you cast to last, or null. */
     static Device lastDevice(Context c) {
         String host = Prefs.sp(c).getString("cc.host", null);
         if (host == null) return null;
-        return new Device(Prefs.sp(c).getString("cc.last", "your TV"), host, Prefs.sp(c).getInt("cc.port", 8009), null);
+        return saved(c, Prefs.sp(c).getString("cc.last", "your TV"), host, "cc.");
+    }
+
+    /** A TV kept in the settings under [prefix]. */
+    static Device saved(Context c, String name, String host, String prefix) {
+        android.content.SharedPreferences p = Prefs.sp(c);
+        int port = p.getInt(prefix + "port", 8009);
+        return port > 0 ? new Device(name, host, port, null)
+                : new Device(name, host, null, p.getString(prefix + "loc", ""), p.getString(prefix + "dial", ""));
     }
 
     /** Friendly message for the stop result. */
     static String stopText(int r, String tv) {
         switch (r) {
-            case STOPPED: return "Chromecast stopped on " + tv + ".";
+            case STOPPED: return "Casting stopped on " + tv + ".";
             case NOTHING_PLAYING: return tv.isEmpty() ? "Nothing is casting." : "Nothing from TV Play is playing on " + tv + ".";
             default: return "Couldn't reach " + tv + " to stop it. Is the phone on the same Wi-Fi? You can also press Back or Home on the TV remote.";
         }
@@ -402,7 +442,8 @@ final class Chromecast {
 
     // ------------------------------------------------------------------ the connection
 
-    static final class Session {
+    /** A cast to a Chromecast TV; DlnaSession is the same for other smart TVs. */
+    static class Session {
         final Context c;
         final Device device;
         // The page video on the TV. Changes when you switch to another server or video on the same TV (switchTo).
@@ -410,17 +451,17 @@ final class Chromecast {
         final String title;
         final String appId;                 // MEDIA_APP for videos from a page, YouTubeCast.APP for YouTube
         volatile String screenId;           // the TV YouTube app's screen id (YouTube only)
-        private volatile String ytVideo;    // YouTube video to start once the screen id is known
+        volatile String ytVideo;    // YouTube video to start once the screen id is known
         private volatile int ytStart;
-        private volatile String ytCurrent;  // what the TV's YouTube app reports playing
-        private volatile YouTubeDone ytDone;
-        private volatile YouTubeCast.Lounge lounge;
+        volatile String ytCurrent;  // what the TV's YouTube app reports playing
+        volatile YouTubeDone ytDone;
+        volatile YouTubeCast.Lounge lounge;
         final State state = new State();
         private final ExecutorService out = Executors.newSingleThreadExecutor();
-        private final Handler main = new Handler(Looper.getMainLooper());
+        final Handler main = new Handler(Looper.getMainLooper());
         private Socket socket;
         private volatile OutputStream os;
-        private volatile boolean closed;
+        volatile boolean closed;
         private volatile String transportId, appSessionId;
         private volatile int mediaSessionId = -1;
         private int requestId = 1;
@@ -816,7 +857,7 @@ final class Chromecast {
         // ---- guard: undo what other phones on the Wi-Fi do to this cast
 
         static final String NEUTRAL_TITLE = "TV Play";
-        private volatile String wanted = "PLAYING";  // what *you* last asked for
+        volatile String wanted = "PLAYING";  // what *you* last asked for
         private volatile long ownUntil;              // our own command is settling until then
         private volatile double ownVolume = -1, resumeAt;
         private volatile boolean ownMuted;
@@ -953,7 +994,7 @@ final class Chromecast {
             return true;
         }
 
-        private void fail(final String why) {
+        void fail(final String why) {
             TvLog.w("cast", device.name + ": " + why);
             state.error = why;
             state.connecting = false;
@@ -1055,7 +1096,7 @@ final class Chromecast {
             }
         }
 
-        private void changed() {
+        void changed() {
             main.post(new Runnable() {
                 @Override public void run() {
                     for (Listener l : listeners) l.changed(state);

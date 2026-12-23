@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.tvplay.fold"
-    android:versionCode="51"
-    android:versionName="4.20">
+    android:versionCode="52"
+    android:versionName="4.21">
 
     <!-- Rumble test for the controller. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- TV Browser -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Chromecast: find TVs on the Wi-Fi -->
+    <!-- Chromecast and other smart TVs: find them on the Wi-Fi -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />

@@ -1296,7 +1296,7 @@ public class TvBrowserActivity extends Activity {
         }
         boolean primary;
         if (f == null) {
-            castBar.setText("📡  Chromecast: press play on the video…");
+            castBar.setText("📡  Play on TV: press play on the video…");
             primary = false;
         } else if (s != null && f.url.equals(s.url)) {
             castBar.setText("📡  On " + s.device.name + ". Pick another server or video here to switch");
@@ -1305,7 +1305,7 @@ public class TvBrowserActivity extends Activity {
             castBar.setText("📡  Switch " + s.device.name + " to this video");
             primary = true;
         } else {
-            castBar.setText("📡  Chromecast: send this video to the TV");
+            castBar.setText("📡  Play on TV: send this video to the TV");
             primary = true;
         }
         castBar.setBackground(Ui.round(this, primary ? 0xF02F6FEB : 0xE6161B22, 16, 0xFF2F6FEB, 1.5f));

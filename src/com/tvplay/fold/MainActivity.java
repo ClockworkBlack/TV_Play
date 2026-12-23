@@ -408,7 +408,7 @@ public class MainActivity extends Activity {
         // Chromecast
         Chromecast.Session cs = Chromecast.session();
         if (cs != null) {
-            card.addView(statusRow("st:cc", cs.state.error == null ? Ui.GREEN : Ui.YELLOW, "📡 Chromecast: " + cs.state.text(),
+            card.addView(statusRow("st:cc", cs.state.error == null ? Ui.GREEN : Ui.YELLOW, Chromecast.heading(cs),
                     (cs.state.title.isEmpty() ? "Plays on the TV by itself. Tap Stop to end it." : cs.state.title)
                             + (cs.state.guardNote == null ? "" : "\n🛡 " + cs.state.guardNote), "⏹ Stop",
                     new View.OnClickListener() { @Override public void onClick(View v) { stopChromecast(); } }));
@@ -1005,7 +1005,7 @@ public class MainActivity extends Activity {
         t.add(tool("tool:browser", "🌐  Open the browser (web & YouTube)", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(MainActivity.this, BrowserActivity.class)); }
         }));
-        t.add(tool("tool:castmenu", "📡  Cast & Chromecast", new View.OnClickListener() {
+        t.add(tool("tool:castmenu", "📡  Connect & cast to a TV", new View.OnClickListener() {
             @Override public void onClick(View v) { castMenu(); }
         }));
         if (tv != null || onTv) {
@@ -1031,22 +1031,25 @@ public class MainActivity extends Activity {
         grid(toolsBox, t, onTv ? 3 : 2);
     }
 
-    static final String CAST_DEX = "📺  Wireless DeX (TV gets its own screen)", CAST_STOP = "⏹  Stop Chromecast",
+    static final String CAST_DEX = "📺  Wireless DeX (TV gets its own screen)", CAST_CONNECT = "🔗  Connect a smart TV or Chromecast (Wi-Fi)", CAST_STOP = "⏹  Stop what's casting",
             CAST_HOME = "🏠  Find the TV in Google Home";
 
     /** Everything about casting in one list; the Chromecast items only once a Chromecast TV has been used. */
     void castMenu() {
         final List<String> items = new ArrayList<>();
+        items.add(CAST_CONNECT);
         items.add(CAST_DEX);
         if (Chromecast.session() != null || Chromecast.lastDevice(this) != null) {
             items.add(CAST_STOP);
-            items.add(CAST_HOME);
+            Chromecast.Device d = Chromecast.session() != null ? Chromecast.session().device : Chromecast.lastDevice(this);
+            if (d.cast()) items.add(CAST_HOME);
         }
-        Ui.show(Ui.dialog(this).setTitle("Cast & Chromecast")
+        Ui.show(Ui.dialog(this).setTitle("Connect & cast")
                 .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         String it = items.get(w);
-                        if (CAST_DEX.equals(it)) Cast.open(MainActivity.this);
+                        if (CAST_CONNECT.equals(it)) connectTv();
+                        else if (CAST_DEX.equals(it)) Cast.open(MainActivity.this);
                         else if (CAST_STOP.equals(it)) stopChromecast();
                         else GoogleHome.show(MainActivity.this);
                     }
@@ -1273,15 +1276,36 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    /** Finds a TV on the Wi-Fi (or by its address) and makes it the one TV Play's videos and channels go to. */
+    void connectTv() {
+        CastUi.pickTv(this, new CastUi.TvPicked() {
+            @Override public void picked(Chromecast.Device d) {
+                Prefs.setChannelTarget(MainActivity.this, "cc", d);
+                refresh();
+                Ui.show(Ui.dialog(MainActivity.this).setTitle(d.name + " is ready")
+                        .setMessage((d.cast() || !d.location.isEmpty()
+                                ? "Open a page in the TV Browser, start its video and tap the blue bar: it plays on the TV. YouTube and your channels go there too."
+                                : "This TV lets apps open YouTube on it. For other videos use Wireless DeX / screen mirroring or the HDMI cable.")
+                                + (d.cast() ? "" : "\n\nThe first time, the TV may ask whether to allow this phone: choose Allow with its remote."
+                                + (d.location.isEmpty() ? "" : " Videos reach this TV through your phone, so keep it on the Wi-Fi."))
+                                + "\n\nGames and whole apps need Wireless DeX or the HDMI cable.")
+                        .setPositiveButton("Open the browser", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface x, int w) { startActivity(new Intent(MainActivity.this, BrowserActivity.class)); }
+                        })
+                        .setNegativeButton("Close", null));
+            }
+        });
+    }
+
     private void connectChoice() {
         Ui.show(Ui.dialog(this).setTitle("Connect a TV")
                 .setItems(new String[]{"With a USB-C hub (HDMI cable): best for games", "Wirelessly (Wireless DeX)",
-                                "📡 Chromecast TV: send web videos"},
+                                "📡 Smart TV (Samsung, LG, Sony…) or Chromecast, over Wi-Fi: videos and YouTube"},
                         new android.content.DialogInterface.OnClickListener() {
                             @Override public void onClick(android.content.DialogInterface d, int w) {
                                 if (w == 0) Help.hub(MainActivity.this);
                                 else if (w == 1) Cast.open(MainActivity.this);
-                                else startActivity(new Intent(MainActivity.this, BrowserActivity.class));
+                                else connectTv();
                             }
                         }));
     }
